@@ -153,3 +153,7 @@ Open `http://localhost:8787/api/health` to check the Worker. Health may report `
 
 
 বাংলায় ধাপে ধাপে চালানোর নির্দেশনা: [`RUN_GUIDE_BN.md`](./RUN_GUIDE_BN.md)
+
+## Latest UI improvements
+
+The web app now includes a collapsible desktop sidebar (expand/collapse from the sidebar or top bar), a step-by-step How it works page, extended grower sign-up fields, an editable My profile page backed by Firestore, searchable scan history with CSV export, searchable disease reference cards, and an expanded dashboard with field checklist and quick links. These profile and scan features require Firebase configuration; real predictions require a configured model inference endpoint.

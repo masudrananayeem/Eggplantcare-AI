@@ -73,14 +73,42 @@ async function requireAdmin() {
   return db;
 }
 
-export async function createUserProfile(user: User) {
+export type UserProfile = {
+  uid: string;
+  email: string;
+  fullName: string;
+  phone: string;
+  location: string;
+  farmSize: string;
+  cropVariety: string;
+  bio: string;
+  role: "user";
+  createdAt: string;
+  updatedAt?: string;
+};
+
+export async function createUserProfile(user: User, details: Omit<UserProfile, "uid" | "email" | "role" | "createdAt">) {
   if (!db) throw new Error("Firebase is not configured.");
   await setDoc(doc(db, "users", user.uid), {
     uid: user.uid,
     email: user.email || "",
+    ...details,
     role: "user",
-    createdAt: new Date().toISOString()
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
   });
+}
+
+export async function getUserProfile(uid: string): Promise<UserProfile | null> {
+  if (!db) return null;
+  const { getDoc } = await import("firebase/firestore");
+  const snapshot = await getDoc(doc(db, "users", uid));
+  return snapshot.exists() ? snapshot.data() as UserProfile : null;
+}
+
+export async function updateUserProfile(uid: string, details: Pick<UserProfile, "fullName" | "phone" | "location" | "farmSize" | "cropVariety" | "bio">) {
+  if (!db) throw new Error("Firebase is not configured.");
+  await setDoc(doc(db, "users", uid), { uid, email: auth?.currentUser?.email || "", role: "user", ...details, updatedAt: new Date().toISOString() }, { merge: true });
 }
 
 export async function getAdminOverview() {

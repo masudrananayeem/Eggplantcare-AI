@@ -121,3 +121,18 @@ Endpoint JSON `{ "imageBase64": "...", "mimeType": "image/jpeg" }` নেবে 
 
 ## গুরুত্বপূর্ণ
 এটি উন্নত starter codebase; production launch-এর আগে admin Firestore aggregation, rate limiting, monitoring, image retention policy এবং end-to-end security testing সম্পূর্ণ করতে হবে।
+
+## নতুন UI ও ফিচার (এই আপডেটে)
+
+- Desktop-এ বাম পাশের sidebar-এর `Panel` আইকনে ক্লিক করলে sidebar ছোট icon rail-এ collapse হবে; আবার ক্লিক করলে পুরো menu খুলবে। উপরের header থেকেও একই কাজ করা যাবে। Mobile-এ ☰ দিয়ে menu খুলে X বা বাইরে tap করে বন্ধ করা যাবে।
+- `How it works` পেজে ছবি তোলা থেকে ফলাফল দেখা পর্যন্ত ধাপে ধাপে নির্দেশনা আছে।
+- `Create account`-এ Full name, Phone, District/Location, Farm size, Eggplant variety এবং Farm description যোগ করা হয়েছে।
+- `My profile` পেজ থেকে এসব তথ্য পরে edit করে Firebase Firestore-এ save করা যাবে।
+- Scan history-তে disease/class search এবং CSV export আছে।
+- Disease library-তে search, Dashboard-এ recent activity, field checklist এবং quick links যোগ হয়েছে।
+
+### নতুন profile field চালু করতে
+
+আগের Firestore `users/{uid}` document-এ নতুন field স্বয়ংক্রিয়ভাবে যোগ হবে না; পুরোনো user প্রথমবার `My profile`-এ গিয়ে তথ্য পূরণ করে Save profile চাপলে field-গুলো সংরক্ষিত হবে। নতুন account তৈরি করলে signup form-এর তথ্য সরাসরি profile document-এ save হবে। Firestore rules deploy করা থাকতে হবে।
+
+**গুরুত্বপূর্ণ:** UI ও profile saving কাজ করতে Firebase config এবং Firestore rules ঠিকভাবে সেট করতে হবে। বাস্তব AI prediction পেতে `AI_INFERENCE_URL`-এ আপনার trained model inference endpoint দিতে হবে; endpoint ছাড়া scan page কোনো ভুয়া prediction দেখাবে না।
