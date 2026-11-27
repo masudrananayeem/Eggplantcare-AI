@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
+
 interface Env {
   FIREBASE_PROJECT_ID: string;
   AI_INFERENCE_URL?: string;
@@ -7,88 +8,166 @@ interface Env {
   MAX_IMAGE_BYTES?: string;
   ENVIRONMENT?: string;
 }
-type AuthUser = { uid: string; email?: string; admin: boolean };
 type Prediction = { classId: string; disease: string; confidence: number };
-const json = (data: unknown, status=200, headers: HeadersInit={}) => new Response(JSON.stringify(data), { status, headers: { "Content-Type":"application/json", ...headers } });
+const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers }
+  });
+const MAX_DEFAULT = 8 * 1024 * 1024;
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const origin = request.headers.get("Origin") || "";
-    const allowed = (env.ALLOWED_ORIGINS || "").split(",").map(s=>s.trim()).filter(Boolean);
-    const corsOrigin = allowed.includes(origin) ? origin : (env.ENVIRONMENT === "development" ? origin : "");
-    const cors = { "Access-Control-Allow-Origin": corsOrigin, "Access-Control-Allow-Methods":"GET,POST,OPTIONS", "Access-Control-Allow-Headers":"Content-Type,Authorization", "Vary":"Origin" };
-    if (request.method === "OPTIONS") return new Response(null,{status:204,headers:cors});
+    const allowed = (env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
+    const corsOrigin = allowed.includes(origin) ? origin : "";
+    const cors = {
+      "Access-Control-Allow-Origin": corsOrigin,
+      "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type,Authorization",
+      "Access-Control-Max-Age": "86400",
+      "Vary": "Origin"
+    };
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const url = new URL(request.url);
+
     try {
-      if (url.pathname === "/api/health" && request.method === "GET") return json({ok:true,service:"eggplantcare-api",aiConfigured:Boolean(env.AI_INFERENCE_URL)},200,cors);
-      if (url.pathname === "/api/scans" && request.method === "POST") {
-        const user = await authenticate(request,env);
-        if (!user) return json({code:"UNAUTHORIZED",message:"Please sign in to analyze a leaf."},401,cors);
-        const body = await request.json() as {imageBase64?:string;mimeType?:string;fileName?:string};
-        if (!body.imageBase64 || !body.mimeType) return json({code:"INVALID_IMAGE",message:"Image data and MIME type are required."},400,cors);
-        if (!["image/jpeg","image/png","image/webp"].includes(body.mimeType)) return json({code:"UNSUPPORTED_IMAGE",message:"Only JPEG, PNG and WebP images are supported."},415,cors);
-        const max = Number(env.MAX_IMAGE_BYTES || 8388608);
-        const estimatedBytes = Math.floor(body.imageBase64.length*3/4);
-        if (estimatedBytes > max) return json({code:"IMAGE_TOO_LARGE",message:"Image exceeds the configured 8 MB limit."},413,cors);
-        if (!env.AI_INFERENCE_URL) return json({code:"AI_NOT_CONFIGURED",message:"AI model integration is pending. Configure AI_INFERENCE_URL when your model-serving endpoint is ready."},503,cors);
-        const prediction = await infer(body.imageBase64,body.mimeType,env);
-        const result = {id:crypto.randomUUID(),...prediction,topPredictions:[prediction],createdAt:new Date().toISOString(),status:"completed"};
-        // Persist scan metadata in Firestore using the user's Firebase client in the current starter.
-        // Production persistence can be added here with a service-account-backed Firestore REST client.
-        return json({result},200,cors);
+      if (url.pathname === "/api/health" && request.method === "GET") {
+        return json({
+          ok: true,
+          service: "eggplantcare-api",
+          aiConfigured: Boolean(env.AI_INFERENCE_URL),
+          environment: env.ENVIRONMENT || "production"
+        }, 200, cors);
       }
+
+      if (url.pathname === "/api/scans" && request.method === "POST") {
+        const user = await authenticate(request, env);
+        if (!user) return json({ code: "UNAUTHORIZED", message: "Please sign in to analyze a leaf." }, 401, cors);
+
+        const contentLength = Number(request.headers.get("Content-Length") || 0);
+        const configuredMax = Number(env.MAX_IMAGE_BYTES || MAX_DEFAULT);
+        const maxBytes = Number.isFinite(configuredMax) && configuredMax > 0
+          ? Math.max(1024, Math.min(configuredMax, 20 * 1024 * 1024))
+          : MAX_DEFAULT;
+        if (contentLength && contentLength > Math.ceil(maxBytes * 1.4) + 8192) {
+          return json({ code: "IMAGE_TOO_LARGE", message: "Image exceeds the configured size limit." }, 413, cors);
+        }
+
+        const contentType = request.headers.get("Content-Type") || "";
+        if (!contentType.toLowerCase().includes("application/json")) {
+          return json({ code: "INVALID_CONTENT_TYPE", message: "Send the image as application/json." }, 415, cors);
+        }
+
+        let body: { imageBase64?: string; mimeType?: string; fileName?: string };
+        try {
+          body = await request.json() as typeof body;
+        } catch {
+          return json({ code: "INVALID_JSON", message: "Request body must be valid JSON." }, 400, cors);
+        }
+
+        if (typeof body.imageBase64 !== "string" || typeof body.mimeType !== "string") {
+          return json({ code: "INVALID_IMAGE", message: "Image data and MIME type are required." }, 400, cors);
+        }
+        if (!["image/jpeg", "image/png", "image/webp"].includes(body.mimeType)) {
+          return json({ code: "UNSUPPORTED_IMAGE", message: "Only JPEG, PNG and WebP images are supported." }, 415, cors);
+        }
+        const base64 = body.imageBase64.replace(/^data:image\/[^;]+;base64,/i, "");
+        if (!base64 || base64.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
+          return json({ code: "INVALID_IMAGE", message: "Image data is not valid base64." }, 400, cors);
+        }
+        const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+        const estimatedBytes = Math.floor(base64.length * 3 / 4) - padding;
+        if (estimatedBytes <= 0 || estimatedBytes > maxBytes) {
+          return json({ code: "IMAGE_TOO_LARGE", message: "Image must be non-empty and within the configured size limit." }, 413, cors);
+        }
+        if (!hasExpectedSignature(base64, body.mimeType)) {
+          return json({ code: "IMAGE_MIME_MISMATCH", message: "The file content does not match its image type." }, 415, cors);
+        }
+        if (!env.AI_INFERENCE_URL) {
+          return json({ code: "AI_NOT_CONFIGURED", message: "AI model integration is not configured yet. Ask the administrator to connect the trained model." }, 503, cors);
+        }
+
+        const predictions = await infer(base64, body.mimeType, env);
+        const primary = predictions[0];
+        const result = {
+          id: crypto.randomUUID(),
+          ...primary,
+          topPredictions: predictions,
+          createdAt: new Date().toISOString(),
+          status: "completed"
+        };
+        return json({ result }, 200, cors);
+      }
+
+      // Scan records are persisted by the authenticated Firebase client. These
+      // routes intentionally do not return fake empty data.
       if (url.pathname === "/api/scans" && request.method === "GET") {
-        const user = await authenticate(request,env);
-        if (!user) return json({code:"UNAUTHORIZED",message:"Sign in required."},401,cors);
-        return json({scans:[]},200,cors);
+        return json({ code: "USE_FIREBASE_HISTORY", message: "Scan history is loaded securely from Firestore by the frontend." }, 501, cors);
       }
       if (url.pathname === "/api/dashboard" && request.method === "GET") {
-        const user = await authenticate(request,env);
-        if (!user) return json({code:"UNAUTHORIZED",message:"Sign in required."},401,cors);
-        return json({stats:{totalScans:0,healthyScans:0,diseaseScans:0,recentScans:[]}},200,cors);
+        return json({ code: "USE_FIREBASE_DASHBOARD", message: "Dashboard statistics are calculated from the signed-in user's Firestore records." }, 501, cors);
       }
       if (url.pathname.startsWith("/api/admin/")) {
-        const user = await authenticate(request,env);
-        if (!user) return json({code:"UNAUTHORIZED",message:"Sign in required."},401,cors);
-        if (!user.admin) return json({code:"FORBIDDEN",message:"Administrator access required."},403,cors);
-        if (url.pathname === "/api/admin/overview") return json({users:0,scans:0,diseaseBreakdown:[]},200,cors);
-        if (url.pathname === "/api/admin/scans") return json({scans:[]},200,cors);
+        return json({ code: "ADMIN_API_NOT_IMPLEMENTED", message: "Admin reporting currently uses Firebase custom-claim protected Firestore reads." }, 501, cors);
       }
-      return json({code:"NOT_FOUND",message:"Route not found."},404,cors);
+      return json({ code: "NOT_FOUND", message: "Route not found." }, 404, cors);
     } catch (error) {
-      console.error("API error",error);
-      return json({code:"INTERNAL_ERROR",message:"An unexpected server error occurred."},500,cors);
+      console.error("API error", error);
+      const message = error instanceof Error ? error.message : "Unexpected server error.";
+      if (message.includes("Inference service returned")) {
+        return json({ code: "INFERENCE_FAILED", message: "The AI model service could not complete this analysis. Try again later." }, 502, cors);
+      }
+      if (error instanceof Error && error.name === "TimeoutError") {
+        return json({ code: "INFERENCE_TIMEOUT", message: "The AI model took too long to respond. Please try again." }, 504, cors);
+      }
+      return json({ code: "INTERNAL_ERROR", message: "An unexpected server error occurred." }, 500, cors);
     }
   }
 };
 
-async function infer(imageBase64:string,mimeType:string,env:Env):Promise<Prediction>{
-  const response = await fetch(env.AI_INFERENCE_URL!,{
-    method:"POST",
-    headers:{"Content-Type":"application/json",...(env.AI_INFERENCE_TOKEN?{Authorization:`Bearer ${env.AI_INFERENCE_TOKEN}`}:{})},
-    body:JSON.stringify({imageBase64,mimeType})
-  });
-  if(!response.ok) throw new Error(`Inference service returned ${response.status}`);
-  const raw = await response.json() as any;
-  const disease = String(raw.disease || raw.label || "");
-  const classId = String(raw.classId || raw.class_id || "");
-  const confidence = Number(raw.confidence);
-  if(!disease || !classId || !Number.isFinite(confidence) || confidence<0 || confidence>1) throw new Error("Invalid inference response");
-  return {disease,classId,confidence};
+function hasExpectedSignature(base64: string, mimeType: string): boolean {
+  try {
+    const bytes = Uint8Array.from(atob(base64.slice(0, 32)), c => c.charCodeAt(0));
+    if (mimeType === "image/jpeg") return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    if (mimeType === "image/png") return bytes.length >= 8 && [137,80,78,71,13,10,26,10].every((v,i) => bytes[i] === v);
+    if (mimeType === "image/webp") return String.fromCharCode(...bytes.slice(0,4)) === "RIFF" && String.fromCharCode(...bytes.slice(8,12)) === "WEBP";
+    return false;
+  } catch { return false; }
 }
 
-// Verify Firebase ID tokens against Google's published Secure Token JWK set.
+async function infer(imageBase64: string, mimeType: string, env: Env): Promise<Prediction[]> {
+  const response = await fetch(env.AI_INFERENCE_URL!, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(env.AI_INFERENCE_TOKEN ? { Authorization: `Bearer ${env.AI_INFERENCE_TOKEN}` } : {}) },
+    body: JSON.stringify({ imageBase64, mimeType }),
+    signal: AbortSignal.timeout(45000)
+  });
+  if (!response.ok) throw new Error(`Inference service returned ${response.status}`);
+  const raw = await response.json() as any;
+  const source = Array.isArray(raw.topPredictions) ? raw.topPredictions : [raw];
+  const predictions = source.slice(0, 5).map((item: any) => ({
+    disease: String(item.disease || item.label || ""),
+    classId: String(item.classId || item.class_id || ""),
+    confidence: Number(item.confidence)
+  })).filter((item: Prediction) =>
+    item.disease && item.classId && Number.isFinite(item.confidence) && item.confidence >= 0 && item.confidence <= 1
+  );
+  if (!predictions.length) throw new Error("Invalid inference response");
+  return predictions;
+}
+
 const firebaseJwks = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
-async function authenticate(request:Request,env:Env):Promise<AuthUser|null>{
-  const authorization=request.headers.get("Authorization")||"";
-  const token=authorization.startsWith("Bearer ")?authorization.slice(7):"";
-  if(!token || !env.FIREBASE_PROJECT_ID)return null;
-  try{
-    const {payload}=await jwtVerify(token,firebaseJwks,{
-      issuer:`https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`,
-      audience:env.FIREBASE_PROJECT_ID
+async function authenticate(request: Request, env: Env) {
+  const authorization = request.headers.get("Authorization") || "";
+  const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  if (!token || !env.FIREBASE_PROJECT_ID) return null;
+  try {
+    const { payload } = await jwtVerify(token, firebaseJwks, {
+      issuer: `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`,
+      audience: env.FIREBASE_PROJECT_ID
     });
-    if(typeof payload.sub!=="string" || !payload.sub)return null;
-    return {uid:payload.sub,email:typeof payload.email==="string"?payload.email:undefined,admin:payload.admin===true};
-  }catch{return null;}
+    if (typeof payload.sub !== "string" || !payload.sub) return null;
+    return { uid: payload.sub, admin: payload.admin === true };
+  } catch { return null; }
 }

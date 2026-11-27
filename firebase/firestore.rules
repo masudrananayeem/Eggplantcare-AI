@@ -9,20 +9,37 @@ service cloud.firestore {
       allow read: if isOwner(uid) || isAdmin();
       allow create: if isOwner(uid)
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.role == 'user';
+        && request.resource.data.role == 'user'
+        && request.resource.data.keys().hasOnly([
+          'uid', 'email', 'fullName', 'phone', 'location', 'farmSize',
+          'cropVariety', 'bio', 'profilePhotoUrl', 'role', 'createdAt', 'updatedAt'
+        ]);
       allow update: if isOwner(uid)
-        && !('role' in request.resource.data.diff(resource.data).affectedKeys())
-        && !('uid' in request.resource.data.diff(resource.data).affectedKeys());
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'email', 'fullName', 'phone', 'location', 'farmSize',
+          'cropVariety', 'bio', 'profilePhotoUrl', 'updatedAt'
+        ]);
       allow delete: if false;
     }
 
     match /scans/{scanId} {
       allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'id', 'disease', 'classId', 'confidence', 'topPredictions',
+          'createdAt', 'createdAtMs', 'imageUrl', 'imagePath', 'status', 'userId'
+        ])
         && request.resource.data.userId == request.auth.uid
+        && request.resource.data.disease is string
+        && request.resource.data.classId is string
         && request.resource.data.confidence is number
         && request.resource.data.confidence >= 0
-        && request.resource.data.confidence <= 1;
+        && request.resource.data.confidence <= 1
+        && request.resource.data.createdAt is string
+        && request.resource.data.createdAtMs is number
+        && request.resource.data.status == 'completed';
       allow update, delete: if false;
     }
   }

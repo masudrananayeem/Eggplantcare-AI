@@ -1,2 +1,12 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@600;700;800&display=swap');
 .admin-card{background:white;border:1px solid #e7eee8;border-radius:18px;padding:20px;box-shadow:0 8px 24px rgba(20,60,36,.04)}
 .admin-btn{background:#205c3b;color:white;padding:10px 15px;border-radius:11px;font-weight:700}
+
+:root{font-family:'DM Sans',sans-serif;color:#18281e;background:#f4f7f4}
+body{margin:0;min-width:320px}
+button,input{font:inherit}
+button:focus-visible,input:focus-visible{outline:3px solid rgba(65,145,91,.35);outline-offset:2px}
+.admin-card{background:rgba(255,255,255,.96);border:1px solid #e6eee7;border-radius:20px;padding:22px;box-shadow:0 9px 28px rgba(20,60,36,.05)}
+.admin-btn{background:linear-gradient(135deg,#216a43,#174b32);color:white;padding:11px 16px;border-radius:12px;font-weight:800;transition:transform .2s,box-shadow .2s}
+.admin-btn:hover{transform:translateY(-1px);box-shadow:0 8px 18px rgba(32,92,59,.16)}
+.admin-btn:disabled{opacity:.5;cursor:not-allowed;transform:none}

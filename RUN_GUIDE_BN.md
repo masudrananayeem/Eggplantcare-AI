@@ -98,9 +98,9 @@ Health check: http://localhost:8787/api/health
 npm install -g firebase-tools
 firebase login
 firebase use YOUR_FIREBASE_PROJECT_ID
-firebase deploy --only firestore:rules,storage
+firebase deploy --only firestore:rules,firestore:indexes,storage
 ```
-8. Firestore index error এলে Firebase Console-এর error link দিয়ে `userId` ascending + `createdAtMs` descending composite index তৈরি করো।
+8. Scan History query-এর composite index `firebase/firestore.indexes.json`-এ দেওয়া আছে। Rules ও index একসাথে deploy করো: `firebase deploy --only firestore:rules,firestore:indexes,storage`।
 
 ## ৭. নিজের AI model connect
 তোমার Colab notebook বা dataset share করতে হবে না। নিজের model-serving HTTPS endpoint তৈরি হলে `backend/.dev.vars`-এ:
@@ -115,7 +115,7 @@ Endpoint JSON `{ "imageBase64": "...", "mimeType": "image/jpeg" }` নেবে 
 - `pnpm is not recognized`: pnpm install করে terminal restart করো।
 - Port busy: Vite যে নতুন URL দেখায় সেটি open করো।
 - `auth/operation-not-allowed`: Firebase-এ Email/Password enable করো।
-- Firestore index error: Firebase Console-এ composite index তৈরি করো।
+- Firestore index error: project root থেকে `firebase deploy --only firestore:rules,firestore:indexes,storage` চালাও।
 - `AI_NOT_CONFIGURED`: model endpoint configure করা হয়নি।
 - `UNAUTHORIZED`: sign in করো এবং Worker-এর Firebase project ID ঠিক আছে কি না দেখো।
 
@@ -136,3 +136,37 @@ Endpoint JSON `{ "imageBase64": "...", "mimeType": "image/jpeg" }` নেবে 
 আগের Firestore `users/{uid}` document-এ নতুন field স্বয়ংক্রিয়ভাবে যোগ হবে না; পুরোনো user প্রথমবার `My profile`-এ গিয়ে তথ্য পূরণ করে Save profile চাপলে field-গুলো সংরক্ষিত হবে। নতুন account তৈরি করলে signup form-এর তথ্য সরাসরি profile document-এ save হবে। Firestore rules deploy করা থাকতে হবে।
 
 **গুরুত্বপূর্ণ:** UI ও profile saving কাজ করতে Firebase config এবং Firestore rules ঠিকভাবে সেট করতে হবে। বাস্তব AI prediction পেতে `AI_INFERENCE_URL`-এ আপনার trained model inference endpoint দিতে হবে; endpoint ছাড়া scan page কোনো ভুয়া prediction দেখাবে না।
+
+
+## Deluxe UI update
+
+- Sidebar collapse/expand preference is remembered in the browser.
+- Escape key closes the mobile navigation and account dialog.
+- Sign-up now checks password confirmation.
+- Sign-in includes Firebase password-reset email flow.
+- Updated responsive visual system, focus indicators, motion-reduction support and card/table styling.
+
+নোট: Password reset-এর জন্য Firebase Authentication-এ Email/Password provider এবং সঠিক authorized domain configure থাকতে হবে।
+
+
+## ৯. নতুন Audit Fixes (V3)
+- Scan History এখন login/logout হলে পুনরায় load হয়; loading/error state আলাদা দেখায়।
+- Dashboard আর network/database error হলে ভুল করে empty history দেখায় না।
+- API status এবং AI model status আলাদা দেখানো হয়।
+- Profile page-এ ৫ MB পর্যন্ত JPG/PNG/WebP profile photo upload যুক্ত হয়েছে।
+- Scan upload/save ব্যর্থ হলে আংশিক upload হওয়া Storage image cleanup করার চেষ্টা হয়।
+- Firestore composite index ফাইল যুক্ত হয়েছে; deploy command উপরে দেওয়া।
+- Firestore/Storage rules-এ profile এবং scan field validation আরও সীমিত করা হয়েছে।
+- Worker image payload-এর content-type, base64 এবং JPEG/PNG/WebP signature যাচাই করে।
+- Worker fake empty admin/dashboard data না দিয়ে স্পষ্ট 501 response দেয়; admin reporting এখন custom-claim protected Firestore reads ব্যবহার করে।
+- Admin Preview Mode-এ Refresh data button দেখায় না; live mode-এ sign out এবং loading state আছে।
+
+### Profile photo
+My Profile → Change photo থেকে JPG/PNG/WebP (সর্বোচ্চ ৫ MB) upload করো। Firebase Storage enable এবং নতুন Storage Rules deploy করা থাকতে হবে।
+
+
+## ১০. Production deployment সতর্কতা
+- Cloudflare Worker-এর `ALLOWED_ORIGINS`-এ শুধু তোমার deployed web ও admin origin (যেমন `https://app.example.com,https://admin.example.com`) রাখবে; wildcard ব্যবহার করবে না।
+- Frontend-এর দুই app-এ `VITE_API_BASE_URL` production Worker URL এবং সব `VITE_FIREBASE_*` variable configure করবে।
+- Firebase rules/index deploy না করলে profile photo বা scan history query permission/index error দিতে পারে।
+- Admin access দিতে `users` document-এর `role` field পরিবর্তন করলেই হবে না; service-account helper দিয়ে Firebase custom claim `admin: true` দিতে হবে, তারপর admin user sign out/in করবে।

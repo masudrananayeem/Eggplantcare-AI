@@ -67,11 +67,11 @@ npx wrangler secret put AI_INFERENCE_TOKEN
 1. Create a Firebase project.
 2. Enable Email/Password Authentication.
 3. Create Firestore database.
-4. Enable Firebase Storage if you want image uploads.
+4. Enable Firebase Storage (required for leaf scan images and profile photos).
 5. Register two web apps (or use one Firebase project for both apps).
 6. Fill frontend environment variables.
-7. Add an admin user document at `users/{uid}` with `{ role: "admin", active: true }`.
-8. Deploy the Firestore and Storage rules in `firebase/`.
+7. Grant the administrator Firebase custom claim `admin: true` using `scripts/set-admin-claim.cjs`; do not set admin permissions from the browser or profile form.
+8. From the project root, deploy Firestore rules, the composite index and Storage rules: `firebase deploy --only firestore:rules,firestore:indexes,storage`.
 
 ## AI inference contract
 Configure `AI_INFERENCE_URL` to an HTTPS endpoint that accepts:
@@ -93,7 +93,7 @@ The Worker validates and normalizes the response. Adapt the endpoint adapter in 
 
 ## Notes
 - Protected routes verify Firebase ID tokens directly using Google's published Secure Token JWK set through `jose`.
-- Admin API routes require a Firestore user record with `role: "admin"` and `active: true`.
+- Admin UI reads Firestore directly under Security Rules requiring the server-controlled Firebase custom claim `admin: true`. The Worker admin routes are reserved and return HTTP 501.
 - Images are uploaded to Firebase Storage by the browser; only a base64 payload is sent to inference for this starter. For large images, replace this with a signed upload / object-storage flow.
 - Update CORS origins before production.
 
@@ -157,3 +157,7 @@ Open `http://localhost:8787/api/health` to check the Worker. Health may report `
 ## Latest UI improvements
 
 The web app now includes a collapsible desktop sidebar (expand/collapse from the sidebar or top bar), a step-by-step How it works page, extended grower sign-up fields, an editable My profile page backed by Firestore, searchable scan history with CSV export, searchable disease reference cards, and an expanded dashboard with field checklist and quick links. These profile and scan features require Firebase configuration; real predictions require a configured model inference endpoint.
+
+
+## Audit update
+This build includes improved auth-aware history loading, clearer API-vs-model status, profile photo uploads, Firestore query indexes, stricter Firebase rules, image signature validation in the Worker, and admin preview/live-state handling. Run the Firebase deployment command in `RUN_GUIDE_BN.md` after updating the project.

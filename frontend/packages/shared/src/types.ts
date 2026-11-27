@@ -12,6 +12,7 @@ export type ScanResult = {
   topPredictions: Prediction[];
   createdAt: string;
   imageUrl?: string;
+  imagePath?: string;
   status: "completed";
 };
 

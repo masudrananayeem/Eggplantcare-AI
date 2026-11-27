@@ -12,7 +12,10 @@ const config = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID
 };
 
-export const firebaseConfigured = Boolean(config.apiKey && config.projectId && config.appId);
+export const firebaseConfigured = Boolean(
+  config.apiKey && config.authDomain && config.projectId &&
+  config.storageBucket && config.messagingSenderId && config.appId
+);
 
 let app: FirebaseApp | null = null;
 if (firebaseConfigured) app = getApps().length ? getApps()[0] : initializeApp(config);

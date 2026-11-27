@@ -1,8 +1,8 @@
 import type { ScanResult, DashboardStats } from "./types";
 import { auth, db, storage } from "./firebase";
 import type { User } from "firebase/auth";
-import { addDoc, collection, doc, getDocs, orderBy, query, setDoc, where } from "firebase/firestore";
-import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
+import { addDoc, collection, doc, getDoc, getDocs, orderBy, query, setDoc, where } from "firebase/firestore";
+import { deleteObject, getDownloadURL, ref, uploadBytes } from "firebase/storage";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8787").replace(/\/$/, "");
 
@@ -33,23 +33,32 @@ export async function analyzeLeaf(file: File): Promise<{ result: ScanResult }> {
   const currentUser = auth?.currentUser;
   if (!currentUser) throw new Error("Please sign in before analyzing a leaf.");
   if (!db || !storage) throw new Error("Firebase is not configured. Add your Firebase settings first.");
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw new Error("Please choose a JPG, PNG or WebP image.");
+  if (file.size === 0 || file.size > 8 * 1024 * 1024) throw new Error("Image must be larger than 0 bytes and no bigger than 8 MB.");
+
   const base64 = await fileToBase64(file);
   const response = await request<{ result: ScanResult }>("/api/scans", {
     method: "POST",
     body: JSON.stringify({ imageBase64: base64, mimeType: file.type, fileName: file.name })
   });
+
   const uid = currentUser.uid;
   const imageRef = ref(storage, `leaf-images/${uid}/${Date.now()}-${safeName(file.name)}`);
-  await uploadBytes(imageRef, file, { contentType: file.type });
-  const imageUrl = await getDownloadURL(imageRef);
-  const result = { ...response.result, imageUrl };
-  await addDoc(collection(db, "scans"), {
-    ...result,
-    userId: uid,
-    createdAt: result.createdAt,
-    createdAtMs: Date.now()
-  });
-  return { result };
+  let uploaded = false;
+  try {
+    await uploadBytes(imageRef, file, { contentType: file.type });
+    uploaded = true;
+    const imagePath = imageRef.fullPath;
+    const result = { ...response.result, imagePath };
+    await addDoc(collection(db, "scans"), {
+      ...result, userId: uid, createdAt: result.createdAt,
+      createdAtMs: Date.parse(result.createdAt) || Date.now()
+    });
+    return { result };
+  } catch (error) {
+    if (uploaded) await deleteObject(imageRef).catch(() => undefined);
+    throw error;
+  }
 }
 
 export async function getMyScans(): Promise<{ scans: ScanResult[] }> {
@@ -68,7 +77,7 @@ export async function getDashboardStats(): Promise<{ stats: DashboardStats }> {
 async function requireAdmin() {
   const currentUser = auth?.currentUser;
   if (!currentUser || !db) throw new Error("Sign in with an administrator account.");
-  const token = await currentUser.getIdTokenResult();
+  const token = await currentUser.getIdTokenResult(true);
   if (token.claims.admin !== true) throw new Error("Administrator permission is required.");
   return db;
 }
@@ -82,6 +91,7 @@ export type UserProfile = {
   farmSize: string;
   cropVariety: string;
   bio: string;
+  profilePhotoUrl?: string;
   role: "user";
   createdAt: string;
   updatedAt?: string;
@@ -101,14 +111,42 @@ export async function createUserProfile(user: User, details: Omit<UserProfile, "
 
 export async function getUserProfile(uid: string): Promise<UserProfile | null> {
   if (!db) return null;
-  const { getDoc } = await import("firebase/firestore");
   const snapshot = await getDoc(doc(db, "users", uid));
   return snapshot.exists() ? snapshot.data() as UserProfile : null;
 }
 
 export async function updateUserProfile(uid: string, details: Pick<UserProfile, "fullName" | "phone" | "location" | "farmSize" | "cropVariety" | "bio">) {
   if (!db) throw new Error("Firebase is not configured.");
-  await setDoc(doc(db, "users", uid), { uid, email: auth?.currentUser?.email || "", role: "user", ...details, updatedAt: new Date().toISOString() }, { merge: true });
+  const profileRef = doc(db, "users", uid);
+  const existing = await getDoc(profileRef);
+  const now = new Date().toISOString();
+  await setDoc(profileRef, {
+    uid, email: auth?.currentUser?.email || "", ...details, role: "user",
+    createdAt: existing.exists() ? (existing.data().createdAt || now) : now,
+    updatedAt: now
+  }, { merge: true });
+}
+
+export async function uploadProfilePhoto(uid: string, file: File): Promise<string> {
+  if (!auth?.currentUser || auth.currentUser.uid !== uid) throw new Error("Sign in to upload your profile photo.");
+  if (!storage || !db) throw new Error("Firebase Storage is not configured.");
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw new Error("Profile photo must be JPG, PNG or WebP.");
+  if (!file.size || file.size > 5 * 1024 * 1024) throw new Error("Profile photo must be smaller than 5 MB.");
+  const photoRef = ref(storage, `profile-images/${uid}/avatar`);
+  await uploadBytes(photoRef, file, { contentType: file.type });
+  const url = await getDownloadURL(photoRef);
+  const profileRef = doc(db, "users", uid);
+  const existing = await getDoc(profileRef);
+  const now = new Date().toISOString();
+  await setDoc(profileRef, {
+    uid,
+    email: auth.currentUser.email || "",
+    role: "user",
+    createdAt: existing.exists() ? (existing.data().createdAt || now) : now,
+    profilePhotoUrl: url,
+    updatedAt: now
+  }, { merge: true });
+  return url;
 }
 
 export async function getAdminOverview() {
