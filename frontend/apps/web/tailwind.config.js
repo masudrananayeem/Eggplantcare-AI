@@ -1,0 +1,1 @@
+export default { content: ["./index.html", "./src/**/*.{ts,tsx}", "../../packages/shared/src/**/*.{ts,tsx}"], theme: { extend: { colors: { forest: "#174b32", leaf: "#2f8a57", mint: "#e8f4eb", ink: "#17251d" }, fontFamily: { sans: ["DM Sans", "sans-serif"], display: ["Manrope", "sans-serif"] }, boxShadow: { soft: "0 12px 35px rgba(25,65,42,.07)" } } }, plugins: [] };

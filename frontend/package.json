@@ -1,0 +1,14 @@
+{
+  "name": "eggplantcare-frontend",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "dev:web": "pnpm --filter @eggplant/web dev",
+    "dev:admin": "pnpm --filter @eggplant/admin dev",
+    "build": "pnpm -r build",
+    "lint": "pnpm -r lint"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}
