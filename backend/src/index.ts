@@ -1,5 +1,6 @@
+import { createRemoteJWKSet, jwtVerify } from "jose";
 interface Env {
-  FIREBASE_PROJECT_ID: string;\n  FIREBASE_AUTH_VERIFY_URL?: string;\n  FIREBASE_AUTH_VERIFY_TOKEN?: string;
+  FIREBASE_PROJECT_ID: string;
   AI_INFERENCE_URL?: string;
   AI_INFERENCE_TOKEN?: string;
   ALLOWED_ORIGINS?: string;
@@ -76,36 +77,18 @@ async function infer(imageBase64:string,mimeType:string,env:Env):Promise<Predict
   return {disease,classId,confidence};
 }
 
-// Verify Firebase ID token signature against Google's published Secure Token certificates.
+// Verify Firebase ID tokens against Google's published Secure Token JWK set.
+const firebaseJwks = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
 async function authenticate(request:Request,env:Env):Promise<AuthUser|null>{
-  const auth = request.headers.get("Authorization") || "";
-  const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-  if(!token || !env.FIREBASE_PROJECT_ID) return null;
-  const parts=token.split(".");
-  if(parts.length!==3) return null;
+  const authorization=request.headers.get("Authorization")||"";
+  const token=authorization.startsWith("Bearer ")?authorization.slice(7):"";
+  if(!token || !env.FIREBASE_PROJECT_ID)return null;
   try{
-    const header=JSON.parse(atobUrl(parts[0]));
-    const payload=JSON.parse(atobUrl(parts[1]));
-    if(header.alg!=="RS256" || !header.kid || payload.aud!==env.FIREBASE_PROJECT_ID || payload.iss!==`https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}` || !payload.sub || payload.exp*1000<Date.now() || payload.iat*1000>Date.now()+60000) return null;
-    const certResponse=await fetch("https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com");
-    if(!certResponse.ok)return null;
-    const certs=await certResponse.json() as Record<string,string>;
-    const cert=pemToDer(certs[header.kid]); if(!cert)return null;
-    const key=await crypto.subtle.importKey("spki",cert,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
-    const signature=Uint8Array.from(atobUrl(parts[2]),c=>c.charCodeAt(0));
-    const signed=new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
-    const valid=await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,signature,signed);
-    if(!valid)return null;
-    // Firebase custom claims can grant admin; alternatively issue `admin: true` as a custom claim.
-    return {uid:payload.sub,email:payload.email,admin:payload.admin===true};
+    const {payload}=await jwtVerify(token,firebaseJwks,{
+      issuer:`https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`,
+      audience:env.FIREBASE_PROJECT_ID
+    });
+    if(typeof payload.sub!=="string" || !payload.sub)return null;
+    return {uid:payload.sub,email:typeof payload.email==="string"?payload.email:undefined,admin:payload.admin===true};
   }catch{return null;}
-}
-function atobUrl(value:string){return atob(value.replace(/-/g,"+").replace(/_/g,"/").padEnd(Math.ceil(value.length/4)*4,"="));}
-function pemToDer(pem?:string):ArrayBuffer|null{
-  if(!pem)return null;
-  const bytes=Uint8Array.from(atob(pem.replace(/-----BEGIN CERTIFICATE-----|-----END CERTIFICATE-----|\s/g,"")),c=>c.charCodeAt(0));
-  // Certificate public key extraction requires X.509 parsing; Workers WebCrypto does not import X.509 directly.
-  // Use an RSA JWK endpoint / Firebase Admin token verification service for production deployments.
-  // This function intentionally returns null until a proper certificate-to-SPKI converter is configured.
-  return null;
 }

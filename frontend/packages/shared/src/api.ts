@@ -1,5 +1,8 @@
 import type { ScanResult, DashboardStats } from "./types";
-import { auth } from "./firebase";
+import { auth, db, storage } from "./firebase";
+import type { User } from "firebase/auth";
+import { addDoc, collection, doc, getDocs, orderBy, query, setDoc, where } from "firebase/firestore";
+import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8787").replace(/\/$/, "");
 
@@ -27,28 +30,84 @@ export async function checkHealth() {
 }
 
 export async function analyzeLeaf(file: File): Promise<{ result: ScanResult }> {
+  const currentUser = auth?.currentUser;
+  if (!currentUser) throw new Error("Please sign in before analyzing a leaf.");
+  if (!db || !storage) throw new Error("Firebase is not configured. Add your Firebase settings first.");
   const base64 = await fileToBase64(file);
-  return request("/api/scans", {
+  const response = await request<{ result: ScanResult }>("/api/scans", {
     method: "POST",
     body: JSON.stringify({ imageBase64: base64, mimeType: file.type, fileName: file.name })
   });
+  const uid = currentUser.uid;
+  const imageRef = ref(storage, `leaf-images/${uid}/${Date.now()}-${safeName(file.name)}`);
+  await uploadBytes(imageRef, file, { contentType: file.type });
+  const imageUrl = await getDownloadURL(imageRef);
+  const result = { ...response.result, imageUrl };
+  await addDoc(collection(db, "scans"), {
+    ...result,
+    userId: uid,
+    createdAt: result.createdAt,
+    createdAtMs: Date.now()
+  });
+  return { result };
 }
 
 export async function getMyScans(): Promise<{ scans: ScanResult[] }> {
-  return request("/api/scans");
+  if (!auth?.currentUser || !db) return { scans: [] };
+  const q = query(collection(db, "scans"), where("userId", "==", auth.currentUser.uid), orderBy("createdAtMs", "desc"));
+  const snapshot = await getDocs(q);
+  return { scans: snapshot.docs.map(d => ({ ...d.data(), id: d.id } as ScanResult)) };
 }
 
 export async function getDashboardStats(): Promise<{ stats: DashboardStats }> {
-  return request("/api/dashboard");
+  const { scans } = await getMyScans();
+  const healthyScans = scans.filter(s => s.classId.toLowerCase() === "healthy").length;
+  return { stats: { totalScans: scans.length, healthyScans, diseaseScans: scans.length - healthyScans, recentScans: scans.slice(0, 5) as any } };
+}
+
+async function requireAdmin() {
+  const currentUser = auth?.currentUser;
+  if (!currentUser || !db) throw new Error("Sign in with an administrator account.");
+  const token = await currentUser.getIdTokenResult();
+  if (token.claims.admin !== true) throw new Error("Administrator permission is required.");
+  return db;
+}
+
+export async function createUserProfile(user: User) {
+  if (!db) throw new Error("Firebase is not configured.");
+  await setDoc(doc(db, "users", user.uid), {
+    uid: user.uid,
+    email: user.email || "",
+    role: "user",
+    createdAt: new Date().toISOString()
+  });
 }
 
 export async function getAdminOverview() {
-  return request<{ users: number; scans: number; diseaseBreakdown: { name: string; count: number }[] }>("/api/admin/overview");
+  const database = await requireAdmin();
+  const [usersSnapshot, scansSnapshot] = await Promise.all([
+    getDocs(collection(database, "users")),
+    getDocs(query(collection(database, "scans"), orderBy("createdAtMs", "desc")))
+  ]);
+  const counts = new Map<string, number>();
+  scansSnapshot.docs.forEach(item => {
+    const name = String(item.data().disease || "Unclassified");
+    counts.set(name, (counts.get(name) || 0) + 1);
+  });
+  return {
+    users: usersSnapshot.size,
+    scans: scansSnapshot.size,
+    diseaseBreakdown: [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a,b) => b.count-a.count)
+  };
 }
 
 export async function getAdminScans() {
-  return request<{ scans: (ScanResult & { userId: string })[] }>("/api/admin/scans");
+  const database = await requireAdmin();
+  const snapshot = await getDocs(query(collection(database, "scans"), orderBy("createdAtMs", "desc")));
+  return { scans: snapshot.docs.map(item => ({ ...item.data(), id: item.id } as ScanResult & { userId: string })) };
 }
+
+function safeName(name: string) { return name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-80) || "leaf-image"; }
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {

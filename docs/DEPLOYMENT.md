@@ -1,31 +1,34 @@
 # Deployment checklist
 
-## Firebase
-- Enable Email/Password sign-in.
-- Create Firestore.
-- Configure Storage if images should be retained.
-- Deploy `firebase/firestore.rules` and `firebase/storage.rules`.
-- Create the initial admin using Firebase Admin SDK custom claims (`admin: true`) or your trusted verification adapter's server-side role lookup.
+## 1. Local run
+Follow the Quick start section in the root README. The UI can be inspected without Firebase; real authentication and scans need credentials.
 
-## Cloudflare Worker
-- Set `FIREBASE_PROJECT_ID`.
-- Set `FIREBASE_AUTH_VERIFY_URL` to your trusted Firebase Admin token verifier.
-- Set `FIREBASE_AUTH_VERIFY_TOKEN` as a secret.
-- Set `AI_INFERENCE_URL` only after your model endpoint is ready.
+## 2. Firebase
+- Enable Email/Password sign-in.
+- Create Firestore and Firebase Storage.
+- Deploy `firebase/firestore.rules` and `firebase/storage.rules`.
+- Fill every `VITE_FIREBASE_*` setting in `frontend/.env`.
+- The frontend saves successful scan metadata and uploaded leaf images to Firestore/Storage.
+- Add the required Firestore composite index if Firebase reports one for `scans`: `userId` ascending + `createdAtMs` descending.
+
+## 3. Worker
+- Set `FIREBASE_PROJECT_ID` to your Firebase project ID (Wrangler var or secret).
+- Set `AI_INFERENCE_URL` only when your model-serving endpoint is ready.
 - Set `AI_INFERENCE_TOKEN` if required.
-- Update `ALLOWED_ORIGINS` with exact Pages URLs.
+- Set `ALLOWED_ORIGINS` to the exact deployed frontend origins.
 - Deploy with `npm run deploy`.
 
-## Cloudflare Pages
+The Worker verifies Firebase ID tokens directly with Google's Secure Token JWK set using `jose`. Admin access requires a server-controlled Firebase custom claim `admin: true`; never grant it from client-editable profile data.
+
+## 4. Cloudflare Pages
 Create two Pages projects:
-- Web: root directory `frontend`, build command `pnpm --filter @eggplant/web build`, output `apps/web/dist`.
-- Admin: root directory `frontend`, build command `pnpm --filter @eggplant/admin build`, output `apps/admin/dist`.
+- User app: root `frontend`, build `pnpm --filter @eggplant/web build`, output `apps/web/dist`.
+- Admin app: root `frontend`, build `pnpm --filter @eggplant/admin build`, output `apps/admin/dist`.
 
-Set the same Firebase config and Worker API base URL in each Pages project's environment variables.
+Set the Firebase config and Worker API base URL in both Pages projects.
 
-## Production hardening still required
-- Add Firestore persistence to Worker or use authenticated client writes with strict rules.
-- Add rate limiting and abuse protection.
-- Add signed image upload flow for large-scale use.
-- Add audit logs and admin role management.
-- Add tests and monitoring.
+## 5. Important current boundaries
+- Real model predictions require your private inference endpoint. Without it, the Worker returns `AI_NOT_CONFIGURED`.
+- Scan history is saved by the signed-in user's browser to Firebase after a successful Worker inference response.
+- The admin overview endpoints currently return empty aggregate placeholders. Before public deployment, implement admin Firestore aggregation in the Worker using a trusted server-side Firebase Admin/Google service account integration.
+- Add rate limiting, abuse protection, monitoring, image retention policy and automated tests before production.

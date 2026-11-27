@@ -3,7 +3,7 @@ import { NavLink, Route, Routes, useLocation, useNavigate } from "react-router-d
 import { Activity, BarChart3, Bell, BookOpen, CheckCircle2, ChevronRight, CircleHelp, Clock3, FileImage, FlaskConical, History, Home, Leaf, LogOut, Menu, ScanLine, ShieldCheck, Sprout, UploadCloud, UserRound, X } from "lucide-react";
 import { onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, type User } from "firebase/auth";
 import { auth, firebaseConfigured } from "@eggplant/shared";
-import { analyzeLeaf, checkHealth, getMyScans } from "@eggplant/shared";
+import { analyzeLeaf, checkHealth, createUserProfile, getMyScans } from "@eggplant/shared";
 import type { ScanResult } from "@eggplant/shared";
 
 const nav = [
@@ -18,6 +18,12 @@ function App() {
   const [authReady,setAuthReady] = useState(!firebaseConfigured);
   const [mobileOpen,setMobileOpen] = useState(false);
   const [apiReady,setApiReady] = useState(false);
+  const [authOpen,setAuthOpen] = useState(false);
+  const [authMode,setAuthMode] = useState<"signin"|"signup">("signin");
+  const [authEmail,setAuthEmail] = useState("");
+  const [authPassword,setAuthPassword] = useState("");
+  const [authBusy,setAuthBusy] = useState(false);
+  const [authError,setAuthError] = useState("");
   const location = useLocation();
   useEffect(() => {
     checkHealth().then(r=>setApiReady(r.ok)).catch(()=>setApiReady(false));
@@ -38,7 +44,7 @@ function App() {
     <main className="lg:ml-[260px] min-h-screen">
       <header className="h-[76px] bg-white/90 backdrop-blur border-b border-[#e8eee9] sticky top-0 z-20 flex items-center justify-between px-5 md:px-9">
         <div className="flex items-center gap-3"><button className="lg:hidden text-forest" onClick={()=>setMobileOpen(true)}><Menu/></button><div><div className="text-xs text-slate-400">EggplantCare AI / Workspace</div><div className="font-display font-bold text-lg">{pageTitle}</div></div></div>
-        <div className="flex items-center gap-3"><span className={`hidden sm:flex items-center gap-2 text-xs font-semibold ${apiReady?"text-leaf":"text-amber-600"}`}><span className={`w-2 h-2 rounded-full ${apiReady?"bg-leaf":"bg-amber-400"}`}/>{apiReady?"API connected":"API not connected"}</span><button className="w-10 h-10 rounded-full border border-slate-200 grid place-items-center text-slate-500"><Bell size={18}/></button><div className="w-10 h-10 rounded-full bg-mint text-forest grid place-items-center font-bold">{user?.email?.[0]?.toUpperCase()||"G"}</div></div>
+        <div className="flex items-center gap-3"><span className={`hidden sm:flex items-center gap-2 text-xs font-semibold ${apiReady?"text-leaf":"text-amber-600"}`}><span className={`w-2 h-2 rounded-full ${apiReady?"bg-leaf":"bg-amber-400"}`}/>{apiReady?"API connected":"API not connected"}</span><button className="block text-xs sm:text-sm font-bold text-forest border border-[#dce9df] rounded-xl px-3 py-2" onClick={async()=>{if(user&&auth)await signOut(auth);else{setAuthError("");setAuthOpen(true)}}}>{user?"Sign out":"Sign in"}</button><div className="w-10 h-10 rounded-full bg-mint text-forest grid place-items-center font-bold">{user?.email?.[0]?.toUpperCase()||"G"}</div></div>
       </header>
       <div className="max-w-[1440px] mx-auto p-5 md:p-9"><Routes>
         <Route path="/" element={<Dashboard user={user}/>}/>
@@ -48,13 +54,14 @@ function App() {
       </Routes>
       <footer className="text-xs text-slate-400 border-t border-slate-200 mt-12 pt-5 flex flex-wrap justify-between gap-2"><span>© 2025 EggplantCare AI · Final Year Design Project</span><span>AI-assisted screening · Not a substitute for expert diagnosis</span></footer>
       </div>
+      {authOpen&&<div className="fixed inset-0 z-50 bg-[#102319]/55 backdrop-blur-sm grid place-items-center p-4" onClick={()=>setAuthOpen(false)}><div className="bg-white rounded-3xl shadow-2xl w-full max-w-md p-7" onClick={e=>e.stopPropagation()}><div className="flex items-center justify-between"><div className="w-12 h-12 rounded-2xl bg-mint text-forest grid place-items-center"><Sprout/></div><button onClick={()=>setAuthOpen(false)} className="text-slate-400"><X/></button></div><h2 className="font-extrabold text-2xl mt-5">{authMode==="signin"?"Welcome back":"Create your account"}</h2><p className="text-sm text-slate-500 mt-2">Sign in to save scans and access your personal screening history.</p><form className="mt-6 space-y-3" onSubmit={async e=>{e.preventDefault();setAuthError("");if(!auth){setAuthError("Firebase is not configured yet. You can preview the interface, but sign-in requires Firebase settings in frontend/.env.");return;}setAuthBusy(true);try{if(authMode==="signin")await signInWithEmailAndPassword(auth,authEmail,authPassword);else {const credential=await createUserWithEmailAndPassword(auth,authEmail,authPassword);await createUserProfile(credential.user);}setAuthOpen(false);setAuthEmail("");setAuthPassword("");}catch(err){setAuthError(err instanceof Error?err.message:"Authentication failed.");}finally{setAuthBusy(false);}}}><label className="block text-sm font-semibold">Email address</label><input className="field" type="email" required value={authEmail} onChange={e=>setAuthEmail(e.target.value)} placeholder="you@example.com"/><label className="block text-sm font-semibold">Password</label><input className="field" type="password" minLength={6} required value={authPassword} onChange={e=>setAuthPassword(e.target.value)} placeholder="At least 6 characters"/>{authError&&<p className="text-sm text-rose-600 bg-rose-50 rounded-xl p-3">{authError}</p>}<button disabled={authBusy} className="btn-primary w-full mt-2">{authBusy?"Please wait…":authMode==="signin"?"Sign in":"Create account"}</button></form><p className="text-sm text-slate-500 text-center mt-5">{authMode==="signin"?"New to EggplantCare?":"Already have an account?"} <button className="text-leaf font-bold" onClick={()=>{setAuthMode(authMode==="signin"?"signup":"signin");setAuthError("")}}>{authMode==="signin"?"Create account":"Sign in"}</button></p><p className="text-xs text-slate-400 mt-4 text-center">Your account is protected by Firebase Authentication.</p></div></div>}
     </main>
   </div>;
 }
 
 function Dashboard({user}:{user:User|null}) {
   const [scans,setScans]=useState<ScanResult[]>([]);
-  useEffect(()=>{getMyScans().then(r=>setScans(r.scans)).catch(()=>{});},[]);
+  useEffect(()=>{getMyScans().then(r=>setScans(r.scans)).catch(()=>{});},[user?.uid]);
   const healthy=scans.filter(s=>s.classId==="healthy").length;
   return <div className="space-y-7">
     <section className="relative overflow-hidden rounded-[26px] bg-forest text-white p-7 md:p-10">
