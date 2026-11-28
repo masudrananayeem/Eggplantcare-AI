@@ -1,7 +1,7 @@
 import type { ScanResult, DashboardStats } from "./types";
 import { auth, db, storage } from "./firebase";
 import type { User } from "firebase/auth";
-import { addDoc, collection, doc, getDoc, getDocs, orderBy, query, setDoc, where } from "firebase/firestore";
+import { addDoc, collection, doc, getCountFromServer, getDocs, limit, orderBy, query, setDoc, startAfter, where, type QueryDocumentSnapshot } from "firebase/firestore";
 import { deleteObject, getDownloadURL, ref, uploadBytes } from "firebase/storage";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8787").replace(/\/$/, "");
@@ -149,28 +149,46 @@ export async function uploadProfilePhoto(uid: string, file: File): Promise<strin
   return url;
 }
 
+export type AdminScanCursor = QueryDocumentSnapshot;
+
+/** Uses server-side count aggregations instead of downloading entire collections. */
 export async function getAdminOverview() {
   const database = await requireAdmin();
-  const [usersSnapshot, scansSnapshot] = await Promise.all([
-    getDocs(collection(database, "users")),
-    getDocs(query(collection(database, "scans"), orderBy("createdAtMs", "desc")))
+  const usersRef = collection(database, "users");
+  const scansRef = collection(database, "scans");
+  const [usersCount, scansCount, sampleSnapshot] = await Promise.all([
+    getCountFromServer(usersRef),
+    getCountFromServer(scansRef),
+    getDocs(query(scansRef, orderBy("createdAtMs", "desc"), limit(100)))
   ]);
+
   const counts = new Map<string, number>();
-  scansSnapshot.docs.forEach(item => {
+  sampleSnapshot.docs.forEach(item => {
     const name = String(item.data().disease || "Unclassified");
     counts.set(name, (counts.get(name) || 0) + 1);
   });
   return {
-    users: usersSnapshot.size,
-    scans: scansSnapshot.size,
-    diseaseBreakdown: [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a,b) => b.count-a.count)
+    users: usersCount.data().count,
+    scans: scansCount.data().count,
+    diseaseBreakdown: [...counts.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count),
+    sampleSize: sampleSnapshot.size
   };
 }
 
-export async function getAdminScans() {
+/** Loads a bounded page of newest scans; pass the returned cursor for the next page. */
+export async function getAdminScansPage(cursor?: AdminScanCursor) {
   const database = await requireAdmin();
-  const snapshot = await getDocs(query(collection(database, "scans"), orderBy("createdAtMs", "desc")));
-  return { scans: snapshot.docs.map(item => ({ ...item.data(), id: item.id } as ScanResult & { userId: string })) };
+  const scansRef = collection(database, "scans");
+  let scansQuery = query(scansRef, orderBy("createdAtMs", "desc"));
+  if (cursor) scansQuery = query(scansQuery, startAfter(cursor));
+  scansQuery = query(scansQuery, limit(20));
+  const snapshot = await getDocs(scansQuery);
+  return {
+    scans: snapshot.docs.map(item => ({ ...item.data(), id: item.id } as ScanResult & { userId: string })),
+    nextCursor: snapshot.docs.length === 20 ? snapshot.docs[snapshot.docs.length - 1] : null
+  };
 }
 
 function safeName(name: string) { return name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-80) || "leaf-image"; }

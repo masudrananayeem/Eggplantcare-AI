@@ -41,6 +41,10 @@ firebase deploy --only firestore:rules,firestore:indexes,storage
 ```
 Set the Cloudflare Worker `ALLOWED_ORIGINS` to the exact deployed web/admin origins. Configure `FIREBASE_PROJECT_ID`, and set `AI_INFERENCE_URL` only after the trained model endpoint is available.
 
+## Admin panel deep audit (V4)
+
+Admin-এর authentication UX, custom-claim pre-check, bounded Firestore count queries, ২০-record cursor pagination, recent-100 sample breakdown, account-switch stale-response guard এবং responsive/accessibility polish আলাদাভাবে করা হয়েছে। বিস্তারিত: `ADMIN_AUDIT_REPORT_BN.md`।
+
 ## Known boundaries (not falsely marked as complete)
 - A real disease prediction cannot work until a trained model inference endpoint is configured and tested with known validation images.
 - Admin reporting is currently read directly from Firestore with custom-claim protected rules. The Worker admin endpoints are reserved and return HTTP 501.
