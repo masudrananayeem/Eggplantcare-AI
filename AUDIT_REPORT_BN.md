@@ -50,3 +50,38 @@ Admin-এর authentication UX, custom-claim pre-check, bounded Firestore count 
 - Admin reporting is currently read directly from Firestore with custom-claim protected rules. The Worker admin endpoints are reserved and return HTTP 501.
 - The app still needs a full dependency-installed build, browser/device QA, Firebase emulator tests, rate limiting, monitoring and production deployment checks.
 - The source environment used for this audit had no network access to install npm dependencies, so a full `pnpm build` could not be run. TypeScript/TSX transpile syntax checks were run instead.
+
+
+## Image, storage ও database deep audit (V5)
+
+### গুরুত্বপূর্ণ findings
+1. আগের V4 code-এ Cloudinary integration ছিল না। Scan ও profile image Firebase Storage-এ upload হচ্ছিল।
+2. V4 browser client নিজে Firestore `scans` document create করত। তাই একজন authenticated user client SDK দিয়ে forged prediction record লিখতে পারত—এটি গুরুত্বপূর্ণ integrity gap ছিল।
+3. Dashboard ও scan history-তে user-এর সব scan একসঙ্গে download হতো; বড় data হলে অপ্রয়োজনীয় read ও slow UI হতো।
+4. `getUserProfile()`-এ ব্যবহৃত `getDoc` import অনুপস্থিত ছিল; এটি TypeScript build failure ঘটাতে পারত।
+
+### V5-এ করা fix
+- Scan image Firebase Storage-এ owner path-এ upload হয়; filename-এ random UUID যোগ করা হয়েছে।
+- Cloudflare Worker এখন Firebase ID token যাচাই করে এবং AI result validate করার পর service-account credential দিয়ে Firestore REST API-তে scan document লেখে।
+- Firestore client rules-এ `scans` create/update/delete বন্ধ; forged client-side prediction আর লেখা যাবে না।
+- Worker health response-এ `databaseConfigured` status আছে; Admin panel-এ Database writes status card যোগ হয়েছে।
+- Dashboard total/healthy counts Firestore aggregation দিয়ে হয়; শুধু পাঁচটি recent scan document fetch করে।
+- Scan history ২০টি করে cursor pagination ব্যবহার করে; search/export current page-এ সীমাবদ্ধ বলে UI-তে জানায়।
+- User session বদলে গেলে scan upload abort/cleanup handling যোগ হয়েছে।
+- Storage profile image path-কে fixed `avatar` object-এ সীমিত করা হয়েছে।
+- Missing `getDoc` import ঠিক করা হয়েছে।
+
+### Cloudinary সিদ্ধান্ত
+Cloudinary এই build-এ configure করা নেই এবং codebase-এ তার SDK/upload flow নেই। Firebase Storage-ই active image store। Private per-user scan images-এর জন্য owner-authenticated Firebase Storage-ই রাখা হয়েছে; public Cloudinary delivery URL-এ migrate করা হয়নি।
+
+### Deploy করার আগে আবশ্যক
+- Cloudflare Worker-এ `FIREBASE_CLIENT_EMAIL` এবং `FIREBASE_PRIVATE_KEY` secret সেট করো।
+- সংশ্লিষ্ট service account-কে Google Cloud IAM-এ `Cloud Datastore User` role দাও।
+- নতুন `firebase/firestore.rules` ও `firebase/storage.rules` deploy করো।
+- `/api/health`-এ `databaseConfigured: true` দেখো; এটি শুধু credential presence check, live Firestore write test নয়।
+- AI endpoint, Worker secrets, Firebase rules এবং real test account দিয়ে end-to-end scan test করো।
+
+### সীমাবদ্ধতা / validation
+- Cloudinary live credentials না থাকায় Cloudinary integration test করা হয়নি; এই version-এ Cloudinary ব্যবহারই করা হয় না।
+- Live Firebase/Cloudflare project-এ deploy বা write test করা হয়নি।
+- Dependencies install করা সম্ভব না হওয়ায় পূর্ণ `pnpm build` ও browser E2E test চালানো হয়নি।

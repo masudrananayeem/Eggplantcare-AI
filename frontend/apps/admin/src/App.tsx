@@ -28,6 +28,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [aiStatus, setAiStatus] = useState<AiState>("checking");
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
+  const [databaseConfigured, setDatabaseConfigured] = useState<boolean | null>(null);
   const [search, setSearch] = useState("");
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
@@ -50,10 +51,11 @@ export default function App() {
       .then(result => {
         if (!active) return;
         setApiOnline(Boolean(result.ok));
+        setDatabaseConfigured(Boolean(result.databaseConfigured));
         setAiStatus(!result.ok ? "offline" : result.aiConfigured ? "configured" : "unconfigured");
       })
       .catch(() => {
-        if (active) { setApiOnline(false); setAiStatus("offline"); }
+        if (active) { setApiOnline(false); setDatabaseConfigured(false); setAiStatus("offline"); }
       });
     return () => { active = false; };
   }, []);
@@ -183,6 +185,7 @@ export default function App() {
         <Metric icon={<BarChart3/>} label="Disease categories" value={preview ? "—" : formatNumber(overview?.diseaseBreakdown.length)} hint="In latest 100 scans"/>
         <Metric icon={apiOnline ? <Wifi/> : <WifiOff/>} label="Backend API" value={preview ? "—" : apiOnline === null ? "Checking" : apiOnline ? "Online" : "Offline"} hint="Worker health endpoint" status={apiOnline === null ? "neutral" : apiOnline ? "good" : "bad"}/>
         <Metric icon={<Activity/>} label="AI inference" value={preview ? "—" : aiStatus === "checking" ? "Checking" : aiStatus === "configured" ? "Configured" : aiStatus === "unconfigured" ? "Not configured" : "Unavailable"} hint="Endpoint configuration" status={aiStatus === "configured" ? "good" : aiStatus === "checking" ? "neutral" : "warn"}/>
+        <Metric icon={<Database/>} label="Database writes" value={preview ? "—" : databaseConfigured === null ? "Checking" : databaseConfigured ? "Configured" : "Not configured"} hint="Worker → Firestore" status={databaseConfigured === null ? "neutral" : databaseConfigured ? "good" : "bad"}/>
       </section>
 
       <section className="content-grid">

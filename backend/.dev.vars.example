@@ -1,3 +1,8 @@
 FIREBASE_PROJECT_ID=replace-with-firebase-project-id
 AI_INFERENCE_URL=
 AI_INFERENCE_TOKEN=
+
+# Service account must have the Cloud Datastore User IAM role.
+# Keep the real private key out of Git and shared ZIP files.
+FIREBASE_CLIENT_EMAIL=replace-with-service-account-email
+FIREBASE_PRIVATE_KEY=replace-with-private-key-with-escaped-newlines

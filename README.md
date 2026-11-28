@@ -57,11 +57,13 @@ npm run dev
 
 Set Worker variables/secrets:
 ```bash
-# Set FIREBASE_PROJECT_ID as a Worker variable.
+# FIREBASE_PROJECT_ID can be a Wrangler variable.
 npx wrangler secret put AI_INFERENCE_URL
 npx wrangler secret put AI_INFERENCE_TOKEN
+npx wrangler secret put FIREBASE_CLIENT_EMAIL
+npx wrangler secret put FIREBASE_PRIVATE_KEY
 ```
-`FIREBASE_PROJECT_ID` can also be configured as a Wrangler var. For production, configure secrets through Cloudflare dashboard or Wrangler.
+The service account must have Google Cloud IAM role `roles/datastore.user` (Cloud Datastore User). For local development, put these values in ignored `backend/.dev.vars`. Never add the service-account private key to frontend variables or commit it.
 
 ## Firebase setup
 1. Create a Firebase project.
@@ -94,7 +96,7 @@ The Worker validates and normalizes the response. Adapt the endpoint adapter in 
 ## Notes
 - Protected routes verify Firebase ID tokens directly using Google's published Secure Token JWK set through `jose`.
 - Admin UI reads Firestore directly under Security Rules requiring the server-controlled Firebase custom claim `admin: true`. The Worker admin routes are reserved and return HTTP 501.
-- Images are uploaded to Firebase Storage by the browser; only a base64 payload is sent to inference for this starter. For large images, replace this with a signed upload / object-storage flow.
+- Scan images are uploaded to owner-restricted Firebase Storage. The browser sends the image payload and its owner-scoped Storage path to the Worker; after validating the Firebase ID token and AI result, the Worker writes the scan document to Firestore using server-only credentials. Firestore client rules deny scan creation.
 - Update CORS origins before production.
 
 ## Authentication verification adapter
@@ -161,3 +163,7 @@ The web app now includes a collapsible desktop sidebar (expand/collapse from the
 
 ## Audit update
 This build includes improved auth-aware history loading, clearer API-vs-model status, profile photo uploads, Firestore query indexes, stricter Firebase rules, image signature validation in the Worker, and admin preview/live-state handling. Run the Firebase deployment command in `RUN_GUIDE_BN.md` after updating the project.
+
+
+### V5 storage/database security note
+Cloudinary is not connected in this project; image files use owner-restricted Firebase Storage. Scan documents are now written only by the authenticated Cloudflare Worker using server-side Firestore credentials. Configure `FIREBASE_CLIENT_EMAIL` and `FIREBASE_PRIVATE_KEY` as Worker secrets (service account role: Cloud Datastore User); never expose them to frontend code.

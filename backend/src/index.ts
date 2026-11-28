@@ -1,7 +1,9 @@
-import { createRemoteJWKSet, jwtVerify } from "jose";
+import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT } from "jose";
 
 interface Env {
   FIREBASE_PROJECT_ID: string;
+  FIREBASE_CLIENT_EMAIL?: string;
+  FIREBASE_PRIVATE_KEY?: string;
   AI_INFERENCE_URL?: string;
   AI_INFERENCE_TOKEN?: string;
   ALLOWED_ORIGINS?: string;
@@ -37,6 +39,7 @@ export default {
           ok: true,
           service: "eggplantcare-api",
           aiConfigured: Boolean(env.AI_INFERENCE_URL),
+          databaseConfigured: Boolean(env.FIREBASE_CLIENT_EMAIL && env.FIREBASE_PRIVATE_KEY),
           environment: env.ENVIRONMENT || "production"
         }, 200, cors);
       }
@@ -59,7 +62,7 @@ export default {
           return json({ code: "INVALID_CONTENT_TYPE", message: "Send the image as application/json." }, 415, cors);
         }
 
-        let body: { imageBase64?: string; mimeType?: string; fileName?: string };
+        let body: { imageBase64?: string; mimeType?: string; imagePath?: string };
         try {
           body = await request.json() as typeof body;
         } catch {
@@ -71,6 +74,12 @@ export default {
         }
         if (!["image/jpeg", "image/png", "image/webp"].includes(body.mimeType)) {
           return json({ code: "UNSUPPORTED_IMAGE", message: "Only JPEG, PNG and WebP images are supported." }, 415, cors);
+        }
+        if (typeof body.imagePath !== "string" ||
+            !body.imagePath.startsWith(`leaf-images/${user.uid}/`) ||
+            body.imagePath.includes("..") ||
+            body.imagePath.split("/").length !== 3) {
+          return json({ code: "INVALID_IMAGE_PATH", message: "Image path is not owned by the signed-in account." }, 400, cors);
         }
         const base64 = body.imageBase64.replace(/^data:image\/[^;]+;base64,/i, "");
         if (!base64 || base64.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
@@ -95,12 +104,14 @@ export default {
           ...primary,
           topPredictions: predictions,
           createdAt: new Date().toISOString(),
-          status: "completed"
+          imagePath: body.imagePath,
+          status: "completed" as const
         };
+        await saveScanToFirestore(result, user.uid, env);
         return json({ result }, 200, cors);
       }
 
-      // Scan records are persisted by the authenticated Firebase client. These
+      // Scan records are written by the authenticated Worker. These legacy
       // routes intentionally do not return fake empty data.
       if (url.pathname === "/api/scans" && request.method === "GET") {
         return json({ code: "USE_FIREBASE_HISTORY", message: "Scan history is loaded securely from Firestore by the frontend." }, 501, cors);
@@ -155,6 +166,93 @@ async function infer(imageBase64: string, mimeType: string, env: Env): Promise<P
   );
   if (!predictions.length) throw new Error("Invalid inference response");
   return predictions;
+}
+
+let firestoreTokenCache: { token: string; expiresAt: number } | null = null;
+
+async function getFirestoreAccessToken(env: Env): Promise<string> {
+  if (!env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY) {
+    throw new Error("Firestore server credentials are not configured");
+  }
+  if (firestoreTokenCache && firestoreTokenCache.expiresAt > Date.now() + 60_000) {
+    return firestoreTokenCache.token;
+  }
+  const privateKeyPem = env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, "\n");
+  const privateKey = await importPKCS8(privateKeyPem, "RS256");
+  const now = Math.floor(Date.now() / 1000);
+  const assertion = await new SignJWT({
+    scope: "https://www.googleapis.com/auth/datastore"
+  })
+    .setProtectedHeader({ alg: "RS256", typ: "JWT" })
+    .setIssuer(env.FIREBASE_CLIENT_EMAIL)
+    .setAudience("https://oauth2.googleapis.com/token")
+    .setIssuedAt(now)
+    .setExpirationTime(now + 3600)
+    .sign(privateKey);
+
+  const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion
+    })
+  });
+  if (!tokenResponse.ok) throw new Error("Could not obtain Firestore access token");
+  const tokenPayload = await tokenResponse.json() as { access_token?: string; expires_in?: number };
+  if (!tokenPayload.access_token) throw new Error("Google OAuth response did not include an access token");
+  firestoreTokenCache = {
+    token: tokenPayload.access_token,
+    expiresAt: Date.now() + Math.max(60, tokenPayload.expires_in || 3600) * 1000
+  };
+  return tokenPayload.access_token;
+}
+
+async function saveScanToFirestore(
+  result: { id: string; disease: string; classId: string; confidence: number; topPredictions: Prediction[]; createdAt: string; imagePath: string; status: "completed" },
+  uid: string,
+  env: Env
+) {
+  const accessToken = await getFirestoreAccessToken(env);
+  const createdAtMs = Date.parse(result.createdAt);
+  const fields = {
+    id: { stringValue: result.id },
+    disease: { stringValue: result.disease },
+    classId: { stringValue: result.classId },
+    confidence: { doubleValue: result.confidence },
+    topPredictions: {
+      arrayValue: {
+        values: result.topPredictions.map(item => ({
+          mapValue: {
+            fields: {
+              classId: { stringValue: item.classId },
+              disease: { stringValue: item.disease },
+              confidence: { doubleValue: item.confidence }
+            }
+          }
+        }))
+      }
+    },
+    createdAt: { stringValue: result.createdAt },
+    createdAtMs: { integerValue: String(createdAtMs) },
+    imagePath: { stringValue: result.imagePath },
+    status: { stringValue: result.status },
+    userId: { stringValue: uid }
+  };
+  const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/(default)/documents/scans?documentId=${encodeURIComponent(result.id)}`;
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ fields })
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    console.error("Firestore scan persistence failed", response.status, detail.slice(0, 500));
+    throw new Error("Could not save the scan record. Please try again.");
+  }
 }
 
 const firebaseJwks = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));

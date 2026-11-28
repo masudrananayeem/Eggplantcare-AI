@@ -1,7 +1,7 @@
 import type { ScanResult, DashboardStats } from "./types";
 import { auth, db, storage } from "./firebase";
 import type { User } from "firebase/auth";
-import { addDoc, collection, doc, getCountFromServer, getDocs, limit, orderBy, query, setDoc, startAfter, where, type QueryDocumentSnapshot } from "firebase/firestore";
+import { collection, doc, getCountFromServer, getDoc, getDocs, limit, orderBy, query, setDoc, startAfter, where, type QueryDocumentSnapshot } from "firebase/firestore";
 import { deleteObject, getDownloadURL, ref, uploadBytes } from "firebase/storage";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8787").replace(/\/$/, "");
@@ -26,7 +26,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export async function checkHealth() {
-  return request<{ ok: boolean; service: string; aiConfigured: boolean }>("/api/health");
+  return request<{ ok: boolean; service: string; aiConfigured: boolean; databaseConfigured: boolean }>("/api/health");
 }
 
 export async function analyzeLeaf(file: File): Promise<{ result: ScanResult }> {
@@ -36,42 +36,90 @@ export async function analyzeLeaf(file: File): Promise<{ result: ScanResult }> {
   if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw new Error("Please choose a JPG, PNG or WebP image.");
   if (file.size === 0 || file.size > 8 * 1024 * 1024) throw new Error("Image must be larger than 0 bytes and no bigger than 8 MB.");
 
-  const base64 = await fileToBase64(file);
-  const response = await request<{ result: ScanResult }>("/api/scans", {
-    method: "POST",
-    body: JSON.stringify({ imageBase64: base64, mimeType: file.type, fileName: file.name })
-  });
-
   const uid = currentUser.uid;
-  const imageRef = ref(storage, `leaf-images/${uid}/${Date.now()}-${safeName(file.name)}`);
+  const imageRef = ref(storage, `leaf-images/${uid}/${crypto.randomUUID()}-${safeName(file.name)}`);
   let uploaded = false;
+  let requestStarted = false;
   try {
     await uploadBytes(imageRef, file, { contentType: file.type });
     uploaded = true;
-    const imagePath = imageRef.fullPath;
-    const result = { ...response.result, imagePath };
-    await addDoc(collection(db, "scans"), {
-      ...result, userId: uid, createdAt: result.createdAt,
-      createdAtMs: Date.parse(result.createdAt) || Date.now()
+    if (auth?.currentUser?.uid !== uid) {
+      throw new Error("Your sign-in session changed. Please try the scan again.");
+    }
+    const base64 = await fileToBase64(file);
+    requestStarted = true;
+    const response = await request<{ result: ScanResult }>("/api/scans", {
+      method: "POST",
+      body: JSON.stringify({
+        imageBase64: base64,
+        mimeType: file.type,
+        imagePath: imageRef.fullPath
+      })
     });
-    return { result };
+    if (auth?.currentUser?.uid !== uid) {
+      throw new Error("Your sign-in session changed before the scan completed.");
+    }
+    return { result: response.result };
   } catch (error) {
-    if (uploaded) await deleteObject(imageRef).catch(() => undefined);
+    // The Worker is the only writer for scan documents. Clean up an upload if
+    // inference/persistence fails; a failed cleanup is safe to retry manually.
+    const status = typeof error === "object" && error !== null && "status" in error
+      ? Number((error as { status?: unknown }).status)
+      : 0;
+    // A transport failure after request start may mean the Worker committed the
+    // document but its response was lost. Keep the image rather than break that record.
+    if (uploaded && (!requestStarted || status >= 400)) {
+      await deleteObject(imageRef).catch(() => undefined);
+    }
     throw error;
   }
 }
 
-export async function getMyScans(): Promise<{ scans: ScanResult[] }> {
-  if (!auth?.currentUser || !db) return { scans: [] };
-  const q = query(collection(db, "scans"), where("userId", "==", auth.currentUser.uid), orderBy("createdAtMs", "desc"));
-  const snapshot = await getDocs(q);
-  return { scans: snapshot.docs.map(d => ({ ...d.data(), id: d.id } as ScanResult)) };
+export type MyScanCursor = QueryDocumentSnapshot;
+
+/** Loads a bounded page of the signed-in user's scans. */
+export async function getMyScansPage(cursor?: MyScanCursor) {
+  if (!auth?.currentUser || !db) return { scans: [] as ScanResult[], nextCursor: null as MyScanCursor | null };
+  const uid = auth.currentUser.uid;
+  let scansQuery = query(
+    collection(db, "scans"),
+    where("userId", "==", uid),
+    orderBy("createdAtMs", "desc")
+  );
+  if (cursor) scansQuery = query(scansQuery, startAfter(cursor));
+  scansQuery = query(scansQuery, limit(20));
+  const snapshot = await getDocs(scansQuery);
+  return {
+    scans: snapshot.docs.map(d => ({ ...d.data(), id: d.id } as ScanResult)),
+    nextCursor: snapshot.docs.length === 20 ? snapshot.docs[snapshot.docs.length - 1] : null
+  };
 }
 
+/** Dashboard totals use Firestore aggregation; only five recent documents are downloaded. */
 export async function getDashboardStats(): Promise<{ stats: DashboardStats }> {
-  const { scans } = await getMyScans();
-  const healthyScans = scans.filter(s => s.classId.toLowerCase() === "healthy").length;
-  return { stats: { totalScans: scans.length, healthyScans, diseaseScans: scans.length - healthyScans, recentScans: scans.slice(0, 5) as any } };
+  if (!auth?.currentUser || !db) {
+    return { stats: { totalScans: 0, healthyScans: 0, diseaseScans: 0, recentScans: [] } };
+  }
+  const uid = auth.currentUser.uid;
+  const scansRef = collection(db, "scans");
+  const userScans = query(scansRef, where("userId", "==", uid));
+  const healthyScansQuery = query(scansRef, where("userId", "==", uid), where("classId", "==", "healthy"));
+  const recentQuery = query(scansRef, where("userId", "==", uid), orderBy("createdAtMs", "desc"), limit(5));
+  const [totalSnapshot, healthySnapshot, recentSnapshot] = await Promise.all([
+    getCountFromServer(userScans),
+    getCountFromServer(healthyScansQuery),
+    getDocs(recentQuery)
+  ]);
+  const totalScans = totalSnapshot.data().count;
+  const healthyScans = healthySnapshot.data().count;
+  return {
+    stats: {
+      totalScans,
+      healthyScans,
+      diseaseScans: Math.max(0, totalScans - healthyScans),
+      recentScans: recentSnapshot.docs.map(d => ({ ...d.data(), id: d.id } as ScanResult & { userId: string }))
+    }
+  };
 }
 
 async function requireAdmin() {

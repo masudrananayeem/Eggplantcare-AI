@@ -3,7 +3,7 @@ import { NavLink, Route, Routes, useLocation, useNavigate } from "react-router-d
 import { Activity, BookOpen, CheckCircle2, ChevronRight, CircleHelp, Clock3, FileImage, FlaskConical, History, Home, Leaf, Menu, ScanLine, ShieldCheck, Sprout, UploadCloud, UserRound, X, PanelLeftClose, PanelLeftOpen, Search, Download, Save, Camera, Sun, Droplets, Bug, CircleCheck, ArrowRight, Settings2, Wheat, ClipboardCheck } from "lucide-react";
 import { onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut, updateProfile, type User } from "firebase/auth";
 import { auth, firebaseConfigured } from "@eggplant/shared";
-import { analyzeLeaf, checkHealth, createUserProfile, getMyScans, getUserProfile, updateUserProfile, uploadProfilePhoto } from "@eggplant/shared";
+import { analyzeLeaf, checkHealth, createUserProfile, getDashboardStats, getMyScansPage, getUserProfile, updateUserProfile, uploadProfilePhoto, type MyScanCursor } from "@eggplant/shared";
 import type { ScanResult } from "@eggplant/shared";
 
 const nav = [
@@ -110,22 +110,23 @@ function App() {
 function Field({label,value,onChange,type="text",placeholder="",required=false}:{label:string;value:string;onChange:(v:string)=>void;type?:string;placeholder?:string;required?:boolean}){return <label className="block text-sm font-semibold">{label}{required&&<span className="text-rose-500"> *</span>}<input className="field mt-1.5" type={type} required={required} minLength={type==="password"?6:undefined} value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder}/></label>}
 
 function Dashboard({user,aiConfigured}:{user:User|null;aiConfigured:boolean}) {
-  const [scans,setScans]=useState<ScanResult[]>([]);
+  const [stats,setStats]=useState<Awaited<ReturnType<typeof getDashboardStats>>["stats"]|null>(null);
   const [loading,setLoading]=useState(Boolean(user));
   const [error,setError]=useState("");
   useEffect(()=>{
     let active=true;
-    if(!user){setScans([]);setLoading(false);setError("");return;}
+    if(!user){setStats(null);setLoading(false);setError("");return;}
     setLoading(true);setError("");
-    getMyScans().then(r=>{if(active)setScans(r.scans)}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Could not load scan history.")}).finally(()=>{if(active)setLoading(false)});
+    getDashboardStats().then(r=>{if(active)setStats(r.stats)}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Could not load dashboard statistics.")}).finally(()=>{if(active)setLoading(false)});
     return()=>{active=false};
   },[user?.uid]);
-  const healthy=scans.filter(s=>s.classId.toLowerCase()==="healthy").length;
-  const diseased=scans.length-healthy;
+  const scans=stats?.recentScans||[];
+  const healthy=stats?.healthyScans||0;
+  const diseased=stats?.diseaseScans||0;
   return <div className="space-y-7">
     <section className="hero relative overflow-hidden rounded-[28px] bg-forest text-white p-7 md:p-10"><div className="absolute -right-10 -top-24 w-80 h-80 rounded-full border-[42px] border-white/5"/><div className="absolute right-20 -bottom-36 w-72 h-72 rounded-full border-[34px] border-white/5"/><div className="relative max-w-2xl"><div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs text-green-100 mb-5"><span>✦</span> SMART CROP HEALTH ASSISTANT</div><h1 className="text-3xl md:text-[44px] leading-tight font-extrabold">{user?.displayName?`Welcome, ${user.displayName.split(" ")[0]}.`:"Healthier eggplants"}<br/><span className="text-[#9be0ae]">start with one scan.</span></h1><p className="text-green-100/80 mt-4 max-w-lg leading-7">Check visible leaf symptoms, keep your scan history organized and learn practical crop-care basics in one workspace.</p><div className="flex flex-wrap gap-3 mt-7"><NavLink to="/detect" className="inline-flex items-center gap-2 bg-white text-forest rounded-xl px-5 py-3 font-bold text-sm hover:bg-green-50">Analyze a leaf <ChevronRight size={17}/></NavLink><NavLink to="/how-it-works" className="inline-flex items-center gap-2 bg-white/10 border border-white/20 text-white rounded-xl px-5 py-3 font-bold text-sm hover:bg-white/15">How it works <ArrowRight size={16}/></NavLink></div></div><div className="absolute right-10 bottom-0 hidden xl:block opacity-90"><Leaf size={170} strokeWidth={.7}/></div></section>
     {!user&&<section className="panel p-5 flex flex-col sm:flex-row sm:items-center gap-4"><div className="w-11 h-11 rounded-xl bg-mint text-forest grid place-items-center"><UserRound/></div><div className="flex-1"><h2 className="font-bold">Sign in to save your farm workspace</h2><p className="text-sm text-slate-500 mt-1">You can explore the library and instructions now. Sign in to save scans and profile information.</p></div><span className="text-sm text-slate-500">Use Sign in above</span></section>}
-    <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4"><Stat icon={<ScanLine/>} label="Total scans" value={loading?"…":user?scans.length.toString():"—"} note="Your saved scan records"/><Stat icon={<CheckCircle2/>} label="Healthy results" value={loading?"…":user?healthy.toString():"—"} note="Based on completed scans"/><Stat icon={<Activity/>} label="Other results" value={loading?"…":user?diseased.toString():"—"} note="Review with an expert"/><Stat icon={<FlaskConical/>} label="AI service" value={aiConfigured?"Configured":"Setup needed"} note={aiConfigured?"Endpoint set; test with a scan":"Model endpoint required"}/></div>
+    <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4"><Stat icon={<ScanLine/>} label="Total scans" value={loading?"…":error?"—":user?(stats?.totalScans??0).toString():"—"} note="Your saved scan records"/><Stat icon={<CheckCircle2/>} label="Healthy results" value={loading?"…":error?"—":user?healthy.toString():"—"} note="Based on completed scans"/><Stat icon={<Activity/>} label="Other results" value={loading?"…":error?"—":user?diseased.toString():"—"} note="Review with an expert"/><Stat icon={<FlaskConical/>} label="AI service" value={aiConfigured?"Configured":"Setup needed"} note={aiConfigured?"Endpoint set; test with a scan":"Model endpoint required"}/></div>
     {error&&<div className="rounded-xl border border-amber-200 bg-amber-50 text-amber-800 p-4 text-sm">{error} <NavLink className="font-bold underline" to="/history">Open scan history</NavLink></div>}
     <div className="grid xl:grid-cols-[1.35fr_.85fr] gap-5"><section className="panel p-6"><div className="flex items-center justify-between gap-3"><div><h2 className="font-bold text-lg">Recent activity</h2><p className="text-xs text-slate-400 mt-1">Your latest saved leaf screenings</p></div><NavLink to="/history" className="text-sm font-bold text-leaf">View all <ChevronRight className="inline" size={15}/></NavLink></div>{loading?<div className="py-10 text-center text-sm text-slate-400">Loading your scans…</div>:scans.length?<div className="space-y-3 mt-5">{scans.slice(0,4).map(s=><div key={s.id} className="flex items-center gap-3 border-b border-slate-100 pb-3 last:border-0"><div className="w-10 h-10 rounded-xl bg-mint text-forest grid place-items-center"><Leaf size={19}/></div><div className="flex-1 min-w-0"><div className="font-semibold text-sm truncate">{s.disease}</div><div className="text-xs text-slate-400">{new Date(s.createdAt).toLocaleString()}</div></div><div className="text-sm font-bold text-forest">{Math.round(s.confidence*100)}%</div></div>)}</div>:<Empty icon={<History/>} title={user?"No scans yet":"Sign in to see your scans"} text={user?"Start by uploading a clear eggplant leaf photo.":"Your saved scan history will appear here after sign in."}/>}</section>
       <section className="panel p-6"><div className="flex items-center gap-2"><div className="w-9 h-9 rounded-xl bg-mint text-forest grid place-items-center"><ClipboardCheck size={18}/></div><h2 className="font-bold">Field checklist</h2></div><div className="space-y-4 mt-5">{[{i:<Sun size={17}/>,t:"Check leaves in daylight",d:"Natural light helps reveal true leaf color."},{i:<Droplets size={17}/>,t:"Check soil moisture",d:"Avoid both waterlogging and prolonged dryness."},{i:<Bug size={17}/>,t:"Inspect both leaf sides",d:"Look for pests, eggs and early symptoms."},{i:<Camera size={17}/>,t:"Take a clear photo",d:"Use one leaf, focus sharply and avoid shadows."}].map((x,i)=><div className="flex gap-3" key={i}><span className="w-8 h-8 shrink-0 rounded-xl bg-[#edf6ef] text-leaf grid place-items-center">{x.i}</span><div><div className="text-sm font-semibold">{x.t}</div><p className="text-xs text-slate-400 mt-1 leading-5">{x.d}</p></div></div>)}</div></section></div>
@@ -157,23 +158,41 @@ function HistoryPage({user}:{user:User|null}) {
   const [error,setError]=useState("");
   const [search,setSearch]=useState("");
   const [loading,setLoading]=useState(Boolean(user));
+  const [cursor,setCursor]=useState<MyScanCursor|null>(null);
+  const [cursorHistory,setCursorHistory]=useState<MyScanCursor[]>([]);
+  const [hasMore,setHasMore]=useState(false);
   useEffect(()=>{
     let active=true;
-    if(!user){setScans([]);setLoading(false);setError("");return;}
+    setScans([]);setCursor(null);setCursorHistory([]);setHasMore(false);
+    if(!user){setLoading(false);setError("");return;}
     setLoading(true);setError("");
-    getMyScans().then(r=>{if(active)setScans(r.scans)}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Could not load scans.")}).finally(()=>{if(active)setLoading(false)});
+    getMyScansPage().then(r=>{if(active){setScans(r.scans);setCursor(r.nextCursor);setHasMore(Boolean(r.nextCursor));}})
+      .catch(e=>{if(active)setError(e instanceof Error?e.message:"Could not load scans.")})
+      .finally(()=>{if(active)setLoading(false)});
     return()=>{active=false};
   },[user?.uid]);
+  async function changePage(nextCursor?:MyScanCursor){
+    if(loading)return;
+    setLoading(true);setError("");
+    try{
+      const page=await getMyScansPage(nextCursor);
+      if(auth?.currentUser?.uid!==user?.uid)return;
+      setScans(page.scans);setCursor(page.nextCursor);setHasMore(Boolean(page.nextCursor));
+    }catch(e){setError(e instanceof Error?e.message:"Could not load scans.");}
+    finally{setLoading(false);}
+  }
   const filtered=useMemo(()=>scans.filter(s=>`${s.disease} ${s.classId}`.toLowerCase().includes(search.toLowerCase())),[scans,search]);
   function exportCsv(){
     const rows=[["Disease","Class ID","Confidence","Date"],...filtered.map(s=>[s.disease,s.classId,String(Math.round(s.confidence*100))+"%",new Date(s.createdAt).toISOString()])];
-    const csv=rows.map(r=>r.map(v=>'"'+v.replaceAll('"','""')+'"').join(",")).join("\n");
-    const url=URL.createObjectURL(new Blob(["\ufeff",csv],{type:"text/csv;charset=utf-8"}));
+    const csv=rows.map(r=>r.map(v=>'"'+v.replaceAll('"','""')+'"').join(",")).join("\\n");
+    const url=URL.createObjectURL(new Blob(["\\ufeff",csv],{type:"text/csv;charset=utf-8"}));
     const a=document.createElement("a");a.href=url;a.download="eggplantcare-scan-history.csv";document.body.appendChild(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
-  return <div className="space-y-6"><div className="flex flex-wrap justify-between items-end gap-3"><div><h1 className="text-3xl font-extrabold">Scan history</h1><p className="text-slate-500 mt-2">Search, review and export your previous leaf screenings.</p></div><button onClick={exportCsv} disabled={!filtered.length} className="btn-secondary flex items-center gap-2"><Download size={16}/> Export CSV</button></div>
+  return <div className="space-y-6"><div className="flex flex-wrap justify-between items-end gap-3"><div><h1 className="text-3xl font-extrabold">Scan history</h1><p className="text-slate-500 mt-2">Search, review and export your previous leaf screenings.</p></div><button onClick={exportCsv} disabled={!filtered.length} className="btn-secondary flex items-center gap-2"><Download size={16}/> Export current page CSV</button></div>
   {!user&&<div className="panel p-6 text-center"><h2 className="font-bold">Sign in to view your scan history</h2><p className="text-sm text-slate-500 mt-2">Saved scans are private to your account.</p></div>}
-  {user&&<div className="panel p-5"><div className="relative max-w-sm mb-4"><Search className="absolute left-3 top-3 text-slate-400" size={17}/><input className="field pl-10" placeholder="Search disease or class…" value={search} onChange={e=>setSearch(e.target.value)}/></div>{loading?<p className="text-sm text-slate-400 py-8 text-center">Loading scan history…</p>:error?<div className="text-sm text-amber-700 bg-amber-50 p-3 rounded-xl">{error}</div>:filtered.length?<div className="overflow-x-auto"><table className="w-full text-sm"><thead className="text-left text-xs text-slate-400"><tr><th className="p-3">Disease</th><th className="p-3">Class ID</th><th className="p-3">Confidence</th><th className="p-3">Date</th></tr></thead><tbody>{filtered.map(s=><tr className="border-t border-slate-100" key={s.id}><td className="p-3 font-semibold">{s.disease}</td><td className="p-3 text-slate-500">{s.classId}</td><td className="p-3">{Math.round(s.confidence*100)}%</td><td className="p-3 text-slate-500">{new Date(s.createdAt).toLocaleString()}</td></tr>)}</tbody></table></div>:<Empty icon={<Clock3/>} title={search?"No matching scans":"No scan history"} text={search?"Try another disease name or class ID.":"Once you complete a scan, it will be listed here."}/>}</div>}</div>;
+  {user&&<div className="panel p-5"><div className="relative max-w-sm mb-4"><Search className="absolute left-3 top-3 text-slate-400" size={17}/><input className="field pl-10" placeholder="Search this page's disease or class…" value={search} onChange={e=>setSearch(e.target.value)}/></div>{loading?<p className="text-sm text-slate-400 py-8 text-center">Loading scan history…</p>:error?<div className="text-sm text-amber-700 bg-amber-50 p-3 rounded-xl">{error}</div>:filtered.length?<div className="overflow-x-auto"><table className="w-full text-sm"><thead className="text-left text-xs text-slate-400"><tr><th className="p-3">Disease</th><th className="p-3">Class ID</th><th className="p-3">Confidence</th><th className="p-3">Date</th></tr></thead><tbody>{filtered.map(s=><tr className="border-t border-slate-100" key={s.id}><td className="p-3 font-semibold">{s.disease}</td><td className="p-3 text-slate-500">{s.classId}</td><td className="p-3">{Math.round(s.confidence*100)}%</td><td className="p-3 text-slate-500">{new Date(s.createdAt).toLocaleString()}</td></tr>)}</tbody></table></div>:<Empty icon={<Clock3/>} title={search?"No matching scans on this page":"No scan history"} text={search?"Try another disease name or class ID.":"Once you complete a scan, it will be listed here."}/>}
+  {!loading&&!error&&<div className="flex justify-between items-center mt-4 text-sm"><button className="btn-secondary" disabled={!cursorHistory.length} onClick={async()=>{const next=cursorHistory.slice(0,-1);const prev=next.length?next[next.length-1]:undefined;setCursorHistory(next);await changePage(prev);}}>Previous</button><span className="text-slate-400">20 records per page · Search/export current page</span><button className="btn-secondary" disabled={!hasMore||!cursor} onClick={async()=>{if(cursor){setCursorHistory(h=>[...h,cursor]);await changePage(cursor);}}}>Next</button></div>}
+  </div>}</div>;
 }
 
 const diseaseInfo=[{name:"Healthy leaf",desc:"No visible disease symptoms detected. Continue routine monitoring and good crop hygiene.",sign:"Uniform green color; no obvious lesions or unusual discoloration.",care:"Maintain balanced irrigation, nutrition and regular field monitoring."},{name:"Early blight",desc:"A fungal disease commonly associated with concentric ring-like lesions on leaves.",sign:"Brown spots that may develop concentric rings and yellowing around lesions.",care:"Remove affected plant debris, improve airflow and seek local extension guidance."},{name:"Leaf spot",desc:"A broad symptom category that can have several fungal or bacterial causes.",sign:"Small to larger dark or tan lesions, sometimes with yellow halos.",care:"Avoid overhead irrigation where possible and remove heavily affected leaves."},{name:"Leaf curl / mosaic symptoms",desc:"Leaf distortion or mosaic-like patterns can have viral, pest-related or other causes.",sign:"Curling, mottling, stunted growth or irregular light/dark patterns.",care:"Inspect for insect vectors and consult an agricultural expert for confirmation."}];

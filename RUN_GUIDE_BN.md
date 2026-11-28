@@ -103,12 +103,22 @@ firebase deploy --only firestore:rules,firestore:indexes,storage
 8. Scan History query-এর composite index `firebase/firestore.indexes.json`-এ দেওয়া আছে। Rules ও index একসাথে deploy করো: `firebase deploy --only firestore:rules,firestore:indexes,storage`।
 
 ## ৭. নিজের AI model connect
-তোমার Colab notebook বা dataset share করতে হবে না। নিজের model-serving HTTPS endpoint তৈরি হলে `backend/.dev.vars`-এ:
+তোমার Colab notebook বা dataset share করতে হবে না। নিজের model-serving HTTPS endpoint তৈরি হলে `backend/.dev.vars`-এ এই values দাও:
 ```env
 FIREBASE_PROJECT_ID=your-firebase-project-id
 AI_INFERENCE_URL=https://your-inference-endpoint.example/predict
 AI_INFERENCE_TOKEN=your-secret-token
+FIREBASE_CLIENT_EMAIL=your-worker-writer@your-project.iam.gserviceaccount.com
+FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\\n...\\n-----END PRIVATE KEY-----\\n"
 ```
+`FIREBASE_CLIENT_EMAIL` ও `FIREBASE_PRIVATE_KEY` হলো server-only service-account credential। সংশ্লিষ্ট service account-কে Google Cloud IAM-এ **Cloud Datastore User** (`roles/datastore.user`) role দিতে হবে। Production-এ:
+```bash
+cd backend
+npx wrangler secret put FIREBASE_CLIENT_EMAIL
+npx wrangler secret put FIREBASE_PRIVATE_KEY
+```
+Local development-এ ignored `backend/.dev.vars` ব্যবহার করো। Real private key কখনো frontend `.env`, GitHub বা ZIP-এ রাখবে না। Worker inference-এর পর নিজেই Firestore scan record লিখবে; browser client-এর scan-create permission বন্ধ।
+
 Endpoint JSON `{ "imageBase64": "...", "mimeType": "image/jpeg" }` নেবে এবং `{ "disease": "...", "classId": "...", "confidence": 0.95 }` ফেরত দেবে। অন্য format হলে Worker-এর `infer()` adapter বদলাতে হবে।
 
 ## ৮. সাধারণ সমস্যা
@@ -170,3 +180,13 @@ My Profile → Change photo থেকে JPG/PNG/WebP (সর্বোচ্চ 
 - Frontend-এর দুই app-এ `VITE_API_BASE_URL` production Worker URL এবং সব `VITE_FIREBASE_*` variable configure করবে।
 - Firebase rules/index deploy না করলে profile photo বা scan history query permission/index error দিতে পারে।
 - Admin access দিতে `users` document-এর `role` field পরিবর্তন করলেই হবে না; service-account helper দিয়ে Firebase custom claim `admin: true` দিতে হবে, তারপর admin user sign out/in করবে।
+
+
+## ১১. Image storage ও Cloudinary audit
+এই codebase-এ Cloudinary SDK, upload preset বা Cloudinary API integration নেই। বর্তমানে scan image ও profile photo **Firebase Storage**-এ রাখা হয়। Scan image path `leaf-images/{uid}/{random-file}` এবং profile photo path `profile-images/{uid}/avatar`; Storage Rules user-owner access ও file size/type সীমা enforce করে। User-specific scan image-এর ক্ষেত্রে Firebase Storage রাখা হয়েছে কারণ private authenticated read দরকার। Cloudinary-তে public delivery URL ব্যবহার করলে URL ফাঁস হলে অন্যরাও image দেখতে পারে; তাই শুধু Cloudinary credentials বসিয়ে migration করা নিরাপদ হবে না। Cloudinary দরকার হলে authenticated/private delivery design ও migration plan আলাদাভাবে করতে হবে।
+
+## ১২. Database write security update
+- Browser client আর `scans` collection-এ create/update/delete করতে পারে না।
+- Cloudflare Worker Firebase ID token যাচাই করে, AI inference result validate করে, তারপর server-only service account দিয়ে Firestore-এ scan document লেখে।
+- User profile read/write owner-only; admin read custom claim `admin: true` দ্বারা সুরক্ষিত।
+- Dashboard count aggregation ব্যবহার করে; scan history ২০টি করে cursor pagination-এ load হয়।

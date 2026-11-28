@@ -26,20 +26,9 @@ service cloud.firestore {
 
     match /scans/{scanId} {
       allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if signedIn()
-        && request.resource.data.keys().hasOnly([
-          'id', 'disease', 'classId', 'confidence', 'topPredictions',
-          'createdAt', 'createdAtMs', 'imageUrl', 'imagePath', 'status', 'userId'
-        ])
-        && request.resource.data.userId == request.auth.uid
-        && request.resource.data.disease is string
-        && request.resource.data.classId is string
-        && request.resource.data.confidence is number
-        && request.resource.data.confidence >= 0
-        && request.resource.data.confidence <= 1
-        && request.resource.data.createdAt is string
-        && request.resource.data.createdAtMs is number
-        && request.resource.data.status == 'completed';
+      // Scan records are written by the authenticated Cloudflare Worker
+      // using a server-only service account. Never trust client-submitted AI results.
+      allow create: if false;
       allow update, delete: if false;
     }
   }
