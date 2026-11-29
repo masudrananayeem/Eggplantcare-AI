@@ -1,35 +1,47 @@
-import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT } from "jose";
+import { createRemoteJWKSet, jwtVerify } from "jose";
+import { ApiError } from "./errors";
+import { CONTRACT_V2, normalizeInference, parseClassOrder, type NormalizedInference } from "./contract";
+import { ALLOWED_IMAGE_TYPES, bytesToBase64, hasExpectedSignature, isOwnedLeafImagePath, sha256Hex } from "./image";
+import { createFirestoreDocument, downloadStorageObject, FsInt, type GoogleEnv } from "./google";
 
-interface Env {
-  FIREBASE_PROJECT_ID: string;
-  FIREBASE_CLIENT_EMAIL?: string;
-  FIREBASE_PRIVATE_KEY?: string;
+interface RateLimiter { limit(options: { key: string }): Promise<{ success: boolean }> }
+
+export interface Env extends GoogleEnv {
   AI_INFERENCE_URL?: string;
   AI_INFERENCE_TOKEN?: string;
+  AI_MODEL_INFO_URL?: string;
+  AI_TIMEOUT_MS?: string;
   ALLOWED_ORIGINS?: string;
   MAX_IMAGE_BYTES?: string;
+  CLASS_ORDER?: string;
   ENVIRONMENT?: string;
+  /** Optional Cloudflare rate-limit binding (see wrangler.toml). */
+  SCAN_RATE_LIMITER?: RateLimiter;
 }
-type Prediction = { classId: string; disease: string; confidence: number };
+
+const MAX_DEFAULT = 8 * 1024 * 1024;
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
   new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers }
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers
+    }
   });
-const MAX_DEFAULT = 8 * 1024 * 1024;
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const origin = request.headers.get("Origin") || "";
     const allowed = (env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
-    const corsOrigin = allowed.includes(origin) ? origin : "";
-    const cors = {
-      "Access-Control-Allow-Origin": corsOrigin,
+    const cors: Record<string, string> = {
       "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type,Authorization",
       "Access-Control-Max-Age": "86400",
       "Vary": "Origin"
     };
+    if (allowed.includes(origin)) cors["Access-Control-Allow-Origin"] = origin;
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const url = new URL(request.url);
 
@@ -40,219 +52,192 @@ export default {
           service: "eggplantcare-api",
           aiConfigured: Boolean(env.AI_INFERENCE_URL),
           databaseConfigured: Boolean(env.FIREBASE_CLIENT_EMAIL && env.FIREBASE_PRIVATE_KEY),
+          storageConfigured: Boolean(env.FIREBASE_STORAGE_BUCKET && env.FIREBASE_CLIENT_EMAIL && env.FIREBASE_PRIVATE_KEY),
+          rateLimited: Boolean(env.SCAN_RATE_LIMITER),
+          classOrder: parseClassOrder(env.CLASS_ORDER),
+          contractVersion: CONTRACT_V2,
           environment: env.ENVIRONMENT || "production"
         }, 200, cors);
       }
 
-      if (url.pathname === "/api/scans" && request.method === "POST") {
-        const user = await authenticate(request, env);
-        if (!user) return json({ code: "UNAUTHORIZED", message: "Please sign in to analyze a leaf." }, 401, cors);
-
-        const contentLength = Number(request.headers.get("Content-Length") || 0);
-        const configuredMax = Number(env.MAX_IMAGE_BYTES || MAX_DEFAULT);
-        const maxBytes = Number.isFinite(configuredMax) && configuredMax > 0
-          ? Math.max(1024, Math.min(configuredMax, 20 * 1024 * 1024))
-          : MAX_DEFAULT;
-        if (contentLength && contentLength > Math.ceil(maxBytes * 1.4) + 8192) {
-          return json({ code: "IMAGE_TOO_LARGE", message: "Image exceeds the configured size limit." }, 413, cors);
-        }
-
-        const contentType = request.headers.get("Content-Type") || "";
-        if (!contentType.toLowerCase().includes("application/json")) {
-          return json({ code: "INVALID_CONTENT_TYPE", message: "Send the image as application/json." }, 415, cors);
-        }
-
-        let body: { imageBase64?: string; mimeType?: string; imagePath?: string };
-        try {
-          body = await request.json() as typeof body;
-        } catch {
-          return json({ code: "INVALID_JSON", message: "Request body must be valid JSON." }, 400, cors);
-        }
-
-        if (typeof body.imageBase64 !== "string" || typeof body.mimeType !== "string") {
-          return json({ code: "INVALID_IMAGE", message: "Image data and MIME type are required." }, 400, cors);
-        }
-        if (!["image/jpeg", "image/png", "image/webp"].includes(body.mimeType)) {
-          return json({ code: "UNSUPPORTED_IMAGE", message: "Only JPEG, PNG and WebP images are supported." }, 415, cors);
-        }
-        if (typeof body.imagePath !== "string" ||
-            !body.imagePath.startsWith(`leaf-images/${user.uid}/`) ||
-            body.imagePath.includes("..") ||
-            body.imagePath.split("/").length !== 3) {
-          return json({ code: "INVALID_IMAGE_PATH", message: "Image path is not owned by the signed-in account." }, 400, cors);
-        }
-        const base64 = body.imageBase64.replace(/^data:image\/[^;]+;base64,/i, "");
-        if (!base64 || base64.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
-          return json({ code: "INVALID_IMAGE", message: "Image data is not valid base64." }, 400, cors);
-        }
-        const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
-        const estimatedBytes = Math.floor(base64.length * 3 / 4) - padding;
-        if (estimatedBytes <= 0 || estimatedBytes > maxBytes) {
-          return json({ code: "IMAGE_TOO_LARGE", message: "Image must be non-empty and within the configured size limit." }, 413, cors);
-        }
-        if (!hasExpectedSignature(base64, body.mimeType)) {
-          return json({ code: "IMAGE_MIME_MISMATCH", message: "The file content does not match its image type." }, 415, cors);
-        }
-        if (!env.AI_INFERENCE_URL) {
-          return json({ code: "AI_NOT_CONFIGURED", message: "AI model integration is not configured yet. Ask the administrator to connect the trained model." }, 503, cors);
-        }
-
-        const predictions = await infer(base64, body.mimeType, env);
-        const primary = predictions[0];
-        const result = {
-          id: crypto.randomUUID(),
-          ...primary,
-          topPredictions: predictions,
-          createdAt: new Date().toISOString(),
-          imagePath: body.imagePath,
-          status: "completed" as const
-        };
-        await saveScanToFirestore(result, user.uid, env);
-        return json({ result }, 200, cors);
+      if (url.pathname === "/api/model" && request.method === "GET") {
+        return json(await getModelInfo(env), 200, { ...cors, "Cache-Control": "public, max-age=300" });
       }
 
-      // Scan records are written by the authenticated Worker. These legacy
-      // routes intentionally do not return fake empty data.
+      if (url.pathname === "/api/scans" && request.method === "POST") {
+        return json(await createScan(request, env), 200, cors);
+      }
+
       if (url.pathname === "/api/scans" && request.method === "GET") {
         return json({ code: "USE_FIREBASE_HISTORY", message: "Scan history is loaded securely from Firestore by the frontend." }, 501, cors);
       }
-      if (url.pathname === "/api/dashboard" && request.method === "GET") {
-        return json({ code: "USE_FIREBASE_DASHBOARD", message: "Dashboard statistics are calculated from the signed-in user's Firestore records." }, 501, cors);
-      }
       if (url.pathname.startsWith("/api/admin/")) {
-        return json({ code: "ADMIN_API_NOT_IMPLEMENTED", message: "Admin reporting currently uses Firebase custom-claim protected Firestore reads." }, 501, cors);
+        return json({ code: "ADMIN_API_NOT_IMPLEMENTED", message: "Admin reporting uses Firebase custom-claim protected Firestore reads." }, 501, cors);
       }
       return json({ code: "NOT_FOUND", message: "Route not found." }, 404, cors);
     } catch (error) {
-      console.error("API error", error);
-      const message = error instanceof Error ? error.message : "Unexpected server error.";
-      if (message.includes("Inference service returned")) {
-        return json({ code: "INFERENCE_FAILED", message: "The AI model service could not complete this analysis. Try again later." }, 502, cors);
-      }
-      if (error instanceof Error && error.name === "TimeoutError") {
+      if (error instanceof ApiError) return json({ code: error.code, message: error.message }, error.status, cors);
+      if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
         return json({ code: "INFERENCE_TIMEOUT", message: "The AI model took too long to respond. Please try again." }, 504, cors);
       }
+      console.error("Unhandled API error", error);
       return json({ code: "INTERNAL_ERROR", message: "An unexpected server error occurred." }, 500, cors);
     }
   }
 };
 
-function hasExpectedSignature(base64: string, mimeType: string): boolean {
-  try {
-    const bytes = Uint8Array.from(atob(base64.slice(0, 32)), c => c.charCodeAt(0));
-    if (mimeType === "image/jpeg") return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-    if (mimeType === "image/png") return bytes.length >= 8 && [137,80,78,71,13,10,26,10].every((v,i) => bytes[i] === v);
-    if (mimeType === "image/webp") return String.fromCharCode(...bytes.slice(0,4)) === "RIFF" && String.fromCharCode(...bytes.slice(8,12)) === "WEBP";
-    return false;
-  } catch { return false; }
+function maxImageBytes(env: Env) {
+  const configured = Number(env.MAX_IMAGE_BYTES || MAX_DEFAULT);
+  return Number.isFinite(configured) && configured > 0 ? Math.max(1024, Math.min(configured, 20 * 1024 * 1024)) : MAX_DEFAULT;
 }
 
-async function infer(imageBase64: string, mimeType: string, env: Env): Promise<Prediction[]> {
+async function createScan(request: Request, env: Env) {
+  const user = await authenticate(request, env);
+  if (!user) throw new ApiError(401, "UNAUTHORIZED", "Please sign in to analyze a leaf.");
+
+  if (env.SCAN_RATE_LIMITER) {
+    const { success } = await env.SCAN_RATE_LIMITER.limit({ key: user.uid });
+    if (!success) throw new ApiError(429, "RATE_LIMITED", "Too many scans in a short time. Please wait a minute and try again.");
+  }
+
+  if (Number(request.headers.get("Content-Length") || 0) > 4096) {
+    throw new ApiError(413, "REQUEST_TOO_LARGE", "Send only the uploaded image path, not the image data.");
+  }
+  if (!(request.headers.get("Content-Type") || "").toLowerCase().includes("application/json")) {
+    throw new ApiError(415, "INVALID_CONTENT_TYPE", "Send the request as application/json.");
+  }
+  const text = await request.text();
+  if (text.length > 4096) throw new ApiError(413, "REQUEST_TOO_LARGE", "Send only the uploaded image path, not the image data.");
+  let body: { imagePath?: unknown };
+  try { body = JSON.parse(text) as typeof body; }
+  catch { throw new ApiError(400, "INVALID_JSON", "Request body must be valid JSON."); }
+
+  if (!isOwnedLeafImagePath(body.imagePath, user.uid)) {
+    throw new ApiError(400, "INVALID_IMAGE_PATH", "Image path is not owned by the signed-in account.");
+  }
+  if (!env.AI_INFERENCE_URL) {
+    throw new ApiError(503, "AI_NOT_CONFIGURED", "AI model integration is not configured yet. Ask the administrator to connect the trained model.");
+  }
+  const classOrder = parseClassOrder(env.CLASS_ORDER);
+  const imagePath = body.imagePath;
+
+  const { bytes, contentType } = await downloadStorageObject(env, imagePath, maxImageBytes(env));
+  if (!(ALLOWED_IMAGE_TYPES as readonly string[]).includes(contentType)) {
+    throw new ApiError(415, "UNSUPPORTED_IMAGE", "Only JPEG, PNG and WebP images are supported.");
+  }
+  if (!hasExpectedSignature(bytes, contentType)) {
+    throw new ApiError(415, "IMAGE_MIME_MISMATCH", "The file content does not match its image type.");
+  }
+  const [imageSha256, scanId] = await Promise.all([
+    sha256Hex(bytes),
+    // Deterministic ID: retrying the same upload cannot create duplicate records.
+    sha256Hex(`${user.uid}/${imagePath}`).then(h => h.slice(0, 32))
+  ]);
+
+  const inference = await infer(bytesToBase64(bytes), contentType, env, classOrder);
+  const createdAt = new Date().toISOString();
+  const result = buildScanResult(scanId, inference, { createdAt, imagePath, imageSha256 });
+
+  await createFirestoreDocument(env, "scans", scanId, {
+    ...result,
+    createdAtMs: new FsInt(Date.parse(createdAt)),
+    inferenceMs: result.inferenceMs === null ? null : new FsInt(result.inferenceMs),
+    model: result.model ? {
+      ...result.model,
+      seed: result.model.seed === undefined ? undefined : new FsInt(result.model.seed),
+      inputSize: result.model.inputSize === undefined ? undefined : new FsInt(result.model.inputSize)
+    } : null,
+    userId: user.uid
+  });
+  return { result };
+}
+
+export function buildScanResult(
+  id: string,
+  inference: NormalizedInference,
+  extra: { createdAt: string; imagePath: string; imageSha256: string }
+) {
+  return {
+    id,
+    classId: inference.classId,
+    disease: inference.disease,
+    confidence: inference.confidence,
+    topPredictions: inference.topPredictions,
+    probabilities: inference.probabilities,
+    members: inference.members,
+    fusionMethod: inference.fusionMethod,
+    model: inference.model,
+    contractVersion: inference.contractVersion,
+    inferenceMs: inference.inferenceMs,
+    createdAt: extra.createdAt,
+    imagePath: extra.imagePath,
+    imageSha256: extra.imageSha256,
+    status: "completed" as const
+  };
+}
+
+async function infer(imageBase64: string, mimeType: string, env: Env, classOrder: string[]): Promise<NormalizedInference> {
+  const timeout = Math.min(Math.max(Number(env.AI_TIMEOUT_MS) || 60_000, 5_000), 120_000);
   const response = await fetch(env.AI_INFERENCE_URL!, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(env.AI_INFERENCE_TOKEN ? { Authorization: `Bearer ${env.AI_INFERENCE_TOKEN}` } : {}) },
-    body: JSON.stringify({ imageBase64, mimeType }),
-    signal: AbortSignal.timeout(45000)
-  });
-  if (!response.ok) throw new Error(`Inference service returned ${response.status}`);
-  const raw = await response.json() as any;
-  const source = Array.isArray(raw.topPredictions) ? raw.topPredictions : [raw];
-  const predictions = source.slice(0, 5).map((item: any) => ({
-    disease: String(item.disease || item.label || ""),
-    classId: String(item.classId || item.class_id || ""),
-    confidence: Number(item.confidence)
-  })).filter((item: Prediction) =>
-    item.disease && item.classId && Number.isFinite(item.confidence) && item.confidence >= 0 && item.confidence <= 1
-  );
-  if (!predictions.length) throw new Error("Invalid inference response");
-  return predictions;
-}
-
-let firestoreTokenCache: { token: string; expiresAt: number } | null = null;
-
-async function getFirestoreAccessToken(env: Env): Promise<string> {
-  if (!env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY) {
-    throw new Error("Firestore server credentials are not configured");
-  }
-  if (firestoreTokenCache && firestoreTokenCache.expiresAt > Date.now() + 60_000) {
-    return firestoreTokenCache.token;
-  }
-  const privateKeyPem = env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, "\n");
-  const privateKey = await importPKCS8(privateKeyPem, "RS256");
-  const now = Math.floor(Date.now() / 1000);
-  const assertion = await new SignJWT({
-    scope: "https://www.googleapis.com/auth/datastore"
-  })
-    .setProtectedHeader({ alg: "RS256", typ: "JWT" })
-    .setIssuer(env.FIREBASE_CLIENT_EMAIL)
-    .setAudience("https://oauth2.googleapis.com/token")
-    .setIssuedAt(now)
-    .setExpirationTime(now + 3600)
-    .sign(privateKey);
-
-  const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion
-    })
-  });
-  if (!tokenResponse.ok) throw new Error("Could not obtain Firestore access token");
-  const tokenPayload = await tokenResponse.json() as { access_token?: string; expires_in?: number };
-  if (!tokenPayload.access_token) throw new Error("Google OAuth response did not include an access token");
-  firestoreTokenCache = {
-    token: tokenPayload.access_token,
-    expiresAt: Date.now() + Math.max(60, tokenPayload.expires_in || 3600) * 1000
-  };
-  return tokenPayload.access_token;
-}
-
-async function saveScanToFirestore(
-  result: { id: string; disease: string; classId: string; confidence: number; topPredictions: Prediction[]; createdAt: string; imagePath: string; status: "completed" },
-  uid: string,
-  env: Env
-) {
-  const accessToken = await getFirestoreAccessToken(env);
-  const createdAtMs = Date.parse(result.createdAt);
-  const fields = {
-    id: { stringValue: result.id },
-    disease: { stringValue: result.disease },
-    classId: { stringValue: result.classId },
-    confidence: { doubleValue: result.confidence },
-    topPredictions: {
-      arrayValue: {
-        values: result.topPredictions.map(item => ({
-          mapValue: {
-            fields: {
-              classId: { stringValue: item.classId },
-              disease: { stringValue: item.disease },
-              confidence: { doubleValue: item.confidence }
-            }
-          }
-        }))
-      }
-    },
-    createdAt: { stringValue: result.createdAt },
-    createdAtMs: { integerValue: String(createdAtMs) },
-    imagePath: { stringValue: result.imagePath },
-    status: { stringValue: result.status },
-    userId: { stringValue: uid }
-  };
-  const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/(default)/documents/scans?documentId=${encodeURIComponent(result.id)}`;
-  const response = await fetch(endpoint, {
-    method: "POST",
     headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": "application/json"
+      "Content-Type": "application/json",
+      ...(env.AI_INFERENCE_TOKEN ? { Authorization: `Bearer ${env.AI_INFERENCE_TOKEN}` } : {})
     },
-    body: JSON.stringify({ fields })
+    body: JSON.stringify({ imageBase64, mimeType }),
+    signal: AbortSignal.timeout(timeout)
   });
   if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    console.error("Firestore scan persistence failed", response.status, detail.slice(0, 500));
-    throw new Error("Could not save the scan record. Please try again.");
+    console.error("Inference service error", response.status);
+    throw new ApiError(502, "INFERENCE_FAILED", "The AI model service could not complete this analysis. Try again later.");
   }
+  let raw: unknown;
+  try { raw = await response.json(); }
+  catch { throw new ApiError(502, "INVALID_INFERENCE_RESPONSE", "The AI model service returned invalid JSON."); }
+  return normalizeInference(raw, classOrder);
+}
+
+let modelInfoCache: { body: unknown; expiresAt: number } | null = null;
+
+/** Public, non-sensitive model-card metadata from the inference service. */
+async function getModelInfo(env: Env) {
+  if (!env.AI_INFERENCE_URL) return { configured: false };
+  if (modelInfoCache && modelInfoCache.expiresAt > Date.now()) return modelInfoCache.body;
+  const infoUrl = env.AI_MODEL_INFO_URL || env.AI_INFERENCE_URL.replace(/\/predict\/?$/, "/model-info");
+  try {
+    const response = await fetch(infoUrl, { signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) return { configured: true, reachable: false };
+    const info = await response.json() as Record<string, unknown>;
+    const body = { configured: true, reachable: true, info: sanitizeModelInfo(info) };
+    modelInfoCache = { body, expiresAt: Date.now() + 5 * 60_000 };
+    return body;
+  } catch {
+    return { configured: true, reachable: false };
+  }
+}
+
+function sanitizeModelInfo(info: Record<string, unknown>) {
+  const pick = (v: unknown, max = 160) => typeof v === "string" ? v.slice(0, max) : undefined;
+  const members = Array.isArray(info.members) ? info.members.slice(0, 9).map(m => {
+    const member = (m || {}) as Record<string, unknown>;
+    return { name: pick(member.name, 60), sha256: pick(member.sha256, 64) };
+  }) : [];
+  const fusion = (info.fusion || {}) as Record<string, unknown>;
+  const pre = (info.preprocessing || {}) as Record<string, unknown>;
+  return {
+    bundleId: pick(info.bundleId),
+    dummy: info.dummy === true,
+    regime: pick(info.regime, 20),
+    checkpointPolicy: pick(info.checkpointPolicy, 40),
+    seed: Number.isInteger(info.seed) ? info.seed : undefined,
+    classOrder: Array.isArray(info.classOrder) ? info.classOrder.slice(0, 10).map(c => pick(c, 40)) : [],
+    fusionMethod: pick(fusion.method, 60),
+    inputSize: Number.isInteger(pre.inputSize) ? pre.inputSize : undefined,
+    resizeMode: pick(pre.resizeMode, 30),
+    manifestSha256: pick(info.manifestSha256, 64),
+    freezeRecordSha256: pick(info.freezeRecordSha256, 64),
+    members
+  };
 }
 
 const firebaseJwks = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));

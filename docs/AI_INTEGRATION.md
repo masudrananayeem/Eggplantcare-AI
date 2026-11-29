@@ -1,12 +1,20 @@
-# Connect your privately trained Colab model
+# Connecting the frozen BI-EDE model
 
-You do not need to share your notebook, dataset or model weights with this project.
+The app never contains model weights or hard-coded predictions. Until a model is connected the Worker returns `AI_NOT_CONFIGURED`.
 
-1. Deploy your own inference endpoint wherever you choose.
-2. Make it accept `POST` JSON `{ imageBase64, mimeType }`.
-3. Return `{ disease, classId, confidence }`, where confidence is between 0 and 1. You may also return `topPredictions: [{ disease, classId, confidence }]` with up to five ranked entries.
-4. Configure the backend's `AI_INFERENCE_URL` and optional `AI_INFERENCE_TOKEN`.
-5. If your model endpoint uses a different request/response shape, modify only `infer()` in `backend/src/index.ts`.
-6. Test with known images and verify class order, preprocessing, image resize/normalization and confidence calibration.
+1. **Freeze first.** Finish Stage 4 (protocol §8.4, S4.07). Predeclare which checkpoints the app will serve, e.g. regime T3, `best_challenge`, seed 42, uniform soft voting.
+2. **Export in Kaggle.** Run `kaggle/export_app_bundle.py` with your own `build_model` and deterministic `eval_transform`. It writes `model_manifest.json`, three ONNX files and a parity reference.
+3. **Parity gate.** Copy the bundle to `inference-service/bundle/` and run `python tools/check_parity.py bundle` → must print `PASS`.
+4. **Serve.** Run/deploy `inference-service` (Docker). Set `INFERENCE_TOKEN`.
+5. **Connect the Worker.** Secrets `AI_INFERENCE_URL=https://<host>/predict` and `AI_INFERENCE_TOKEN`. `/api/model` then shows the bundle in the app's *About the model* page.
+6. **Smoke test** with a few SOURCE validation images whose labels you know. Do not use the locked field test set for this.
 
-The web interface deliberately does not contain hard-coded predictions. Until the endpoint is configured, the Worker returns `AI_NOT_CONFIGURED`.
+## Contract
+
+Request: `POST { "imageBase64": "...", "mimeType": "image/jpeg" }` with `Authorization: Bearer <token>`.
+
+Response (`bi-ede-inference/2`): `classOrder` must be exactly `["healthy","fungal","mosaic_virus"]`; `probabilities` and each member's `probabilities` must be in [0,1] and sum to 1 (±0.001). The Worker rejects anything else (502 `INVALID_INFERENCE_RESPONSE`) — for example a model that returns "Early blight" or a fourth class.
+
+A legacy response `{ classId, disease, confidence, topPredictions? }` is still accepted when `classId` is one of the three study classes, but the app then cannot show per-model outputs.
+
+If you change the class taxonomy after the pathologist review, change it in three places together: `frontend/packages/shared/src/thesis.ts`, the Worker var `CLASS_ORDER`, and the bundle's `classOrder` (`STUDY_CLASS_ORDER` in `inference-service/app/bundle.py`).

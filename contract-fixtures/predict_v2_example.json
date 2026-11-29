@@ -1,0 +1,52 @@
+{
+  "contractVersion": "bi-ede-inference/2",
+  "classOrder": [
+    "healthy",
+    "fungal",
+    "mosaic_virus"
+  ],
+  "probabilities": [
+    0.435604,
+    0.368563,
+    0.195833
+  ],
+  "members": [
+    {
+      "name": "mobilenet_v3_small",
+      "probabilities": [
+        0.83049,
+        0.163165,
+        0.006344
+      ]
+    },
+    {
+      "name": "efficientnet_b0",
+      "probabilities": [
+        0.03805,
+        0.940728,
+        0.021221
+      ]
+    },
+    {
+      "name": "convnext_tiny",
+      "probabilities": [
+        0.438272,
+        0.001794,
+        0.559934
+      ]
+    }
+  ],
+  "fusion": {
+    "method": "uniform_soft_voting"
+  },
+  "model": {
+    "bundleId": "DUMMY-plumbing-test",
+    "regime": "none",
+    "checkpointPolicy": "none",
+    "seed": 0,
+    "inputSize": 224,
+    "manifestSha256": "9cbccd52d83b501001cdf34e6211ee1dd016c1801740980a196cae695bce04a9",
+    "dummy": true
+  },
+  "timingMs": 2.8
+}

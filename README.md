@@ -1,169 +1,88 @@
-# EggplantCare AI — FYDP Starter
+# EggplantCare AI — BI-EDE thesis interface (v6)
 
-A responsive eggplant leaf disease diagnosis platform with a frontend monorepo (`web` + `admin`) and a separate Cloudflare Worker backend.
+Web interface for the **BI-EDE** thesis: background-robust ensemble deep learning for three-class eggplant leaf disease classification (**Healthy / Fungal leaf disease / Mosaic Virus**), trained on public white-background images and evaluated on pathologist-labelled field images.
+
+> Research prototype. It screens leaf photos; it does not diagnose. It never fabricates predictions and shows no accuracy numbers until frozen Stage 5 results exist.
+
+বাংলা নির্দেশনা: **[RUN_GUIDE_BN.md](./RUN_GUIDE_BN.md)** · A–Z audit: **[THESIS_AUDIT_REPORT_BN.md](./THESIS_AUDIT_REPORT_BN.md)** · Changes: **[CHANGELOG.md](./CHANGELOG.md)**
 
 ## Architecture
-- `frontend/apps/web`: farmer/user-facing React app
-- `frontend/apps/admin`: admin dashboard React app
-- `frontend/packages/shared`: shared API client, Firebase setup, types, utilities
-- `backend`: separate Cloudflare Worker API
-- Firebase: Authentication, Firestore, Storage
-- AI inference: external endpoint configured later; no model or Colab code is included.
 
-## Important
-The application does **not** fabricate predictions. Until `AI_INFERENCE_URL` is configured, scan requests return `503 AI_NOT_CONFIGURED` and the UI explains that model integration is pending.
+```
+Browser (web / admin, React + Vite)
+   │ 1. upload original photo → Firebase Storage  leaf-images/{uid}/{uuid-name}   (owner-only, write-once)
+   │ 2. POST /api/scans { imagePath }  + Firebase ID token
+   ▼
+Cloudflare Worker (backend/)
+   │ verifies token → reads THAT object from Storage (service account, pinned generation)
+   │ checks JPEG/PNG/WebP signature → SHA-256 fingerprint
+   │ 3. POST imageBase64 → inference service
+   ▼
+Inference service (inference-service/, FastAPI + ONNX Runtime, CPU)
+   │ verifies bundle hashes at start-up → EXIF transpose → frozen preprocessing
+   │ MobileNetV3-Small + EfficientNet-B0 + ConvNeXt-Tiny → uniform soft voting
+   ▼  contract "bi-ede-inference/2": classOrder, fused + per-member probabilities, bundle metadata
+Worker validates the 3-class contract → writes scans/{id} to Firestore (only the Worker can write scans)
+```
 
-## Requirements
-- Node.js 20+
-- pnpm 9+
-- Cloudflare account / Wrangler
-- Firebase project
+| Folder | What it is |
+|---|---|
+| `frontend/apps/web` | Grower app: analyze, history (+detail view), disease guide, how it works, **About the model** (live model card), profile |
+| `frontend/apps/admin` | Admin console (custom claim `admin: true`): exact per-class totals, model bundle status, paginated records |
+| `frontend/packages/shared` | API client, Firebase, **`thesis.ts` (single source of truth for classes, photo spec, model card)** |
+| `backend` | Cloudflare Worker API (+ vitest tests) |
+| `inference-service` | Ensemble model server for the frozen ONNX bundle (+ pytest tests, Dockerfile) |
+| `kaggle/export_app_bundle.py` | Run in Kaggle after the Stage 4 freeze: checkpoints → ONNX bundle + parity reference |
+| `firebase` | Firestore/Storage rules and indexes |
+| `contract-fixtures` | Real inference response shared by the Python and TypeScript tests |
 
-## Run frontend
+## Quick start (UI only)
+
 ```bash
 cd frontend
-cp .env.example .env
+cp .env.example .env        # Windows: Copy-Item .env.example .env
 pnpm install
-pnpm dev:web
+pnpm dev:web                # http://localhost:5173
+pnpm dev:admin              # http://localhost:5174
 ```
-Web: http://localhost:5173
 
-Run admin separately:
+The UI works without Firebase; sign-in, scans and history need Firebase + the Worker.
+
+## Full local pipeline with a dummy model (plumbing test)
+
 ```bash
-pnpm dev:admin
-```
-Admin: http://localhost:5174
+# terminal 1 — inference service with a DUMMY bundle (outputs are meaningless)
+cd inference-service
+pip install -r requirements-dev.txt
+python tools/make_dummy_bundle.py bundle-dummy
+MODEL_BUNDLE_DIR=bundle-dummy ALLOW_DUMMY_BUNDLE=1 INFERENCE_TOKEN=localtoken uvicorn app.main:app --port 7860
 
-## Build
+# terminal 2 — Worker
+cd backend && npm install && cp .dev.vars.example .dev.vars
+# in .dev.vars: AI_INFERENCE_URL=http://127.0.0.1:7860/predict and AI_INFERENCE_TOKEN=localtoken
+npm run dev                 # http://localhost:8787/api/health and /api/model
+```
+
+The web header then shows **“Test model connected”** in red, and every result carries a *Test model* warning.
+
+## Tests
+
 ```bash
-pnpm build
+cd backend && npm test                      # 24 tests: contract, image checks, full POST /api/scans with mocked Google APIs
+cd inference-service && python -m pytest    # 27 tests: preprocessing, bundle verification, fusion, API
+cd frontend && pnpm build                   # type-check + production build of web and admin
 ```
 
-## Deploy frontend
-Build each app separately:
-```bash
-pnpm --filter @eggplant/web build
-pnpm --filter @eggplant/admin build
-```
-Deploy `frontend/apps/web/dist` and `frontend/apps/admin/dist` as separate Cloudflare Pages projects. Set each app's `VITE_API_BASE_URL` to the deployed Worker URL and configure the Firebase `VITE_*` variables.
+## Deploy (summary — details in RUN_GUIDE_BN.md and docs/DEPLOYMENT.md)
 
-## Backend
-```bash
-cd ../backend
-cp .dev.vars.example .dev.vars
-npm install
-npm run dev
-```
+1. Firebase: Email/Password auth, Firestore, Storage → `firebase deploy --only firestore:rules,firestore:indexes,storage`.
+2. Service account for the Worker with IAM roles **Cloud Datastore User** and **Storage Object Viewer**.
+3. Worker: set vars `FIREBASE_PROJECT_ID`, `FIREBASE_STORAGE_BUCKET`, `ALLOWED_ORIGINS`; secrets `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `AI_INFERENCE_URL`, `AI_INFERENCE_TOKEN` → `npm run deploy`.
+4. Model: after the Stage 4 freeze, run `kaggle/export_app_bundle.py` in Kaggle, copy the bundle to `inference-service/bundle/`, run `python tools/check_parity.py bundle`, deploy the Docker image (e.g. a free CPU Hugging Face Space).
+5. Frontend: two Cloudflare Pages projects (`apps/web/dist`, `apps/admin/dist`) with the `VITE_*` variables.
 
-Set Worker variables/secrets:
-```bash
-# FIREBASE_PROJECT_ID can be a Wrangler variable.
-npx wrangler secret put AI_INFERENCE_URL
-npx wrangler secret put AI_INFERENCE_TOKEN
-npx wrangler secret put FIREBASE_CLIENT_EMAIL
-npx wrangler secret put FIREBASE_PRIVATE_KEY
-```
-The service account must have Google Cloud IAM role `roles/datastore.user` (Cloud Datastore User). For local development, put these values in ignored `backend/.dev.vars`. Never add the service-account private key to frontend variables or commit it.
+## Research boundaries
 
-## Firebase setup
-1. Create a Firebase project.
-2. Enable Email/Password Authentication.
-3. Create Firestore database.
-4. Enable Firebase Storage (required for leaf scan images and profile photos).
-5. Register two web apps (or use one Firebase project for both apps).
-6. Fill frontend environment variables.
-7. Grant the administrator Firebase custom claim `admin: true` using `scripts/set-admin-claim.cjs`; do not set admin permissions from the browser or profile form.
-8. From the project root, deploy Firestore rules, the composite index and Storage rules: `firebase deploy --only firestore:rules,firestore:indexes,storage`.
-
-## AI inference contract
-Configure `AI_INFERENCE_URL` to an HTTPS endpoint that accepts:
-```json
-{ "imageBase64": "<base64>", "mimeType": "image/jpeg" }
-```
-Expected response:
-```json
-{
-  "disease": "Early blight",
-  "confidence": 0.94,
-  "classId": "early_blight",
-  "topPredictions": [
-    { "classId": "early_blight", "disease": "Early blight", "confidence": 0.94 }
-  ]
-}
-```
-The Worker validates and normalizes the response. Adapt the endpoint adapter in `backend/src/index.ts` to match your own model-serving API. Your Colab notebook/model remains private and is not part of this repository.
-
-## Notes
-- Protected routes verify Firebase ID tokens directly using Google's published Secure Token JWK set through `jose`.
-- Admin UI reads Firestore directly under Security Rules requiring the server-controlled Firebase custom claim `admin: true`. The Worker admin routes are reserved and return HTTP 501.
-- Scan images are uploaded to owner-restricted Firebase Storage. The browser sends the image payload and its owner-scoped Storage path to the Worker; after validating the Firebase ID token and AI result, the Worker writes the scan document to Firestore using server-only credentials. Firestore client rules deny scan creation.
-- Update CORS origins before production.
-
-## Authentication verification adapter
-The Worker verifies Firebase ID tokens directly using Google's published Secure Token JWK set through `jose`. Admin access requires a server-controlled Firebase custom claim `admin: true`; never allow a client to set this claim.
-
-
-## Quick start (local interface preview)
-
-1. Install Node.js 20+ and pnpm:
-   ```bash
-   npm install -g pnpm
-   ```
-2. Open a terminal in `eggplantcare-ai/frontend`.
-3. Create `.env` from `.env.example`:
-   ```bash
-   cp .env.example .env
-   ```
-   On Windows PowerShell:
-   ```powershell
-   Copy-Item .env.example .env
-   ```
-4. Install dependencies:
-   ```bash
-   pnpm install
-   ```
-5. Start the user website:
-   ```bash
-   pnpm dev:web
-   ```
-6. Open `http://localhost:5173`.
-7. In a second terminal, from the same `frontend` folder, start admin:
-   ```bash
-   pnpm dev:admin
-   ```
-8. Open `http://localhost:5174`.
-
-You can inspect the user interface without Firebase credentials. The sign-in dialog explains which setup is missing. Authentication, real scan submission, Firestore history and admin data require Firebase and Worker configuration. A real prediction is never simulated.
-
-## Run the API locally
-
-In a separate terminal:
-```bash
-cd eggplantcare-ai/backend
-npm install
-cp .dev.vars.example .dev.vars
-npm run dev
-```
-Open `http://localhost:8787/api/health` to check the Worker. Health may report `aiConfigured: false` until you set your private inference endpoint.
-
-## Recommended setup order
-1. Run the UI locally first.
-2. Create/configure Firebase and fill `frontend/.env`.
-3. Deploy/configure the Worker and set its Firebase project ID.
-4. Configure the private model-serving endpoint when ready.
-5. Test with real leaf photos and compare model results against known validation samples.
-
-
-বাংলায় ধাপে ধাপে চালানোর নির্দেশনা: [`RUN_GUIDE_BN.md`](./RUN_GUIDE_BN.md)
-
-## Latest UI improvements
-
-The web app now includes a collapsible desktop sidebar (expand/collapse from the sidebar or top bar), a step-by-step How it works page, extended grower sign-up fields, an editable My profile page backed by Firestore, searchable scan history with CSV export, searchable disease reference cards, and an expanded dashboard with field checklist and quick links. These profile and scan features require Firebase configuration; real predictions require a configured model inference endpoint.
-
-
-## Audit update
-This build includes improved auth-aware history loading, clearer API-vs-model status, profile photo uploads, Firestore query indexes, stricter Firebase rules, image signature validation in the Worker, and admin preview/live-state handling. Run the Firebase deployment command in `RUN_GUIDE_BN.md` after updating the project.
-
-
-### V5 storage/database security note
-Cloudinary is not connected in this project; image files use owner-restricted Firebase Storage. Scan documents are now written only by the authenticated Cloudflare Worker using server-side Firestore credentials. Configure `FIREBASE_CLIENT_EMAIL` and `FIREBASE_PRIVATE_KEY` as Worker secrets (service account role: Cloud Datastore User); never expose them to frontend code.
+- Photos uploaded through the app are **not** part of the thesis training, validation or locked field test sets.
+- Interface warnings (“low top probability”, “models disagree”) are display heuristics, not calibrated thresholds or thesis results.
+- Evaluation numbers go into `MODEL_CARD.evaluation` (`packages/shared/src/thesis.ts`) only from frozen Stage 5 outputs.

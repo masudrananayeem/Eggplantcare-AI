@@ -6,6 +6,19 @@ dist
 .dev.vars
 .wrangler
 .DS_Store
+.firebaserc
 
 service-account*.json
 firebase-adminsdk-*.json
+*-key.json
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# Model bundles (large / possibly private) — keep only the placeholder README
+inference-service/bundle/*
+!inference-service/bundle/README.md
+inference-service/bundle-dummy/
