@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { CheckCircle2, Cpu, Printer, ShieldAlert } from "lucide-react";
-import { argmaxClass, CLASS_ORDER, FUSION_LABELS, memberLabel, probabilityRows, reviewFlags, type ClassId, type ScanResult } from "@eggplant/shared";
+import { argmaxClass, CLASS_ORDER, FUSION_LABELS, memberLabel, probabilityRows, reviewFlags, type ClassId, type Explanation, type ScanResult } from "@eggplant/shared";
 import { useI18n } from "../i18n";
 import { ClassBadge, FlagChips, Notice, ProbabilityBar } from "./ui";
+import { ExplanationControls, LeafImage } from "./ExplanationView";
 
 /** Prints only the dialog (if the panel is inside one) or the page. */
 export function printResult(inDialog: boolean) {
@@ -18,6 +20,8 @@ export function ScanResultPanel({ scan, imageUrl, compact = false, inDialog = fa
   const rows = probabilityRows(scan);
   const info = (th.classes as Record<string, (typeof th.classes)[ClassId]>)[scan.classId];
   const members = scan.members || [];
+  const [explanation, setExplanation] = useState<Explanation | null>(null);
+  const [showMap, setShowMap] = useState(true);
   const fusion = FUSION_LABELS[scan.fusionMethod || ""] || scan.fusionMethod || t("result.notReported");
 
   return <div className={`print-area ${compact ? "space-y-5" : "panel p-6 space-y-6"}`}>
@@ -30,8 +34,12 @@ export function ScanResultPanel({ scan, imageUrl, compact = false, inDialog = fa
       <button type="button" className="btn-secondary no-print inline-flex items-center gap-2 text-sm" onClick={() => printResult(inDialog)}><Printer size={16}/>{t("result.print")}</button>
     </div>
 
-    <div className={`grid gap-5 ${imageUrl ? "md:grid-cols-[220px_1fr]" : ""}`}>
-      {imageUrl && <img src={imageUrl} alt={t("result.image")} className="w-full max-h-64 object-contain rounded-2xl bg-[#f3f6f3] border border-slate-100"/>}
+    <div className={`grid gap-5 ${imageUrl ? "md:grid-cols-[260px_1fr]" : ""}`}>
+      {imageUrl && <div className="space-y-3">
+        <LeafImage src={imageUrl} alt={t("result.image")} explanation={explanation} showMap={showMap}/>
+        {scan.id && <ExplanationControls scanId={scan.id} targetLabel={(th.classes as Record<string, { label: string }>)[explanation?.targetClass || scan.classId]?.label || scan.classId}
+          explanation={explanation} showMap={showMap} onExplanation={e => { setExplanation(e); setShowMap(true); }} onToggle={() => setShowMap(v => !v)}/>}
+      </div>}
       <div className="space-y-4 min-w-0">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>

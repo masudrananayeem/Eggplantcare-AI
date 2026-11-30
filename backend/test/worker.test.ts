@@ -185,3 +185,49 @@ describe("DELETE /api/scans/:id", () => {
     expect((await worker.fetch(del("../users"), env())).status).toBe(404);
   });
 });
+
+describe("POST /api/scans/:id/explain", () => {
+  const explainBody = {
+    method: "occlusion", grid: 7, targetClass: "mosaic_virus", baseProbability: 0.6, dummy: true, timingMs: 120.4,
+    cells: [{ x: 0, y: 0, w: 0.5, h: 0.5, drop: 0.12 }, { x: 0.5, y: 0.5, w: 0.5, h: 0.5, drop: -0.02 }]
+  };
+  const stub = (doc: Record<string, unknown> | null, explain: unknown = explainBody) => {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, init });
+      if (url.startsWith("https://oauth2.googleapis.com/token")) return Response.json({ access_token: "gtoken", expires_in: 3600 });
+      if (url.startsWith("https://firestore.googleapis.com/")) return doc ? Response.json({ fields: doc }) : new Response("{}", { status: 404 });
+      if (url.includes("/storage/v1/b/") && url.includes("alt=media")) return new Response(JPEG);
+      if (url.includes("/storage/v1/b/")) return Response.json({ size: String(JPEG.length), contentType: "image/jpeg", generation: "3" });
+      if (url === "https://infer.example/explain") return Response.json(explain);
+      return new Response("unexpected", { status: 500 });
+    });
+  };
+  const req = (id = "abc", token = "good-token") => new Request(`https://api.example/api/scans/${id}/explain`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+  const owned = { userId: { stringValue: "user-1" }, imagePath: { stringValue: "leaf-images/user-1/a.jpg" }, classId: { stringValue: "mosaic_virus" } };
+
+  it("returns a validated map for the owner's scan, targeting the saved class", async () => {
+    stub(owned);
+    const res = await worker.fetch(req(), env());
+    expect(res.status).toBe(200);
+    const { explanation } = await res.json() as any;
+    expect(explanation.cells).toHaveLength(2);
+    expect(explanation.targetClass).toBe("mosaic_virus");
+    const sent = JSON.parse(String(calls.find(c => c.url === "https://infer.example/explain")!.init!.body));
+    expect(sent.targetClass).toBe("mosaic_virus");
+    expect(sent.imageBase64).toBe(Buffer.from(JPEG).toString("base64"));
+  });
+
+  it("hides other users' scans", async () => {
+    stub({ ...owned, userId: { stringValue: "user-2" } });
+    expect((await worker.fetch(req(), env())).status).toBe(404);
+    expect(calls.some(c => c.url.includes("/explain"))).toBe(false);
+  });
+
+  it("rejects malformed maps", async () => {
+    stub(owned, { ...explainBody, cells: [{ x: 2, y: 0, w: 0.5, h: 0.5, drop: 0.1 }] });
+    expect((await worker.fetch(req(), env())).status).toBe(502);
+    stub(owned, { ...explainBody, targetClass: "white_mold" });
+    expect((await worker.fetch(req(), env())).status).toBe(502);
+  });
+});

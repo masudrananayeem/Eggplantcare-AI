@@ -10,6 +10,7 @@ export interface Env extends GoogleEnv {
   AI_INFERENCE_URL?: string;
   AI_INFERENCE_TOKEN?: string;
   AI_MODEL_INFO_URL?: string;
+  AI_EXPLAIN_URL?: string;
   AI_TIMEOUT_MS?: string;
   ALLOWED_ORIGINS?: string;
   MAX_IMAGE_BYTES?: string;
@@ -69,6 +70,10 @@ export default {
       }
 
       const scanMatch = url.pathname.match(/^\/api\/scans\/([A-Za-z0-9_-]{1,64})$/);
+      const explainMatch = url.pathname.match(/^\/api\/scans\/([A-Za-z0-9_-]{1,64})\/explain$/);
+      if (explainMatch && request.method === "POST") {
+        return json(await explainScan(request, env, explainMatch[1]), 200, cors);
+      }
       if (scanMatch && request.method === "DELETE") {
         return json(await deleteScan(request, env, scanMatch[1]), 200, cors);
       }
@@ -155,6 +160,68 @@ async function createScan(request: Request, env: Env) {
     userId: user.uid
   });
   return { result };
+}
+
+/**
+ * On-demand occlusion map for one of the caller's scans. Nothing is stored.
+ * The image is read from Storage again so the map is computed on exactly the analyzed file.
+ */
+async function explainScan(request: Request, env: Env, scanId: string) {
+  const user = await authenticate(request, env);
+  if (!user) throw new ApiError(401, "UNAUTHORIZED", "Please sign in.");
+  if (env.SCAN_RATE_LIMITER) {
+    const { success } = await env.SCAN_RATE_LIMITER.limit({ key: user.uid });
+    if (!success) throw new ApiError(429, "RATE_LIMITED", "Too many requests in a short time. Please wait a minute and try again.");
+  }
+  if (!env.AI_INFERENCE_URL) throw new ApiError(503, "AI_NOT_CONFIGURED", "AI model integration is not configured yet.");
+  const classOrder = parseClassOrder(env.CLASS_ORDER);
+  const record = await getFirestoreStrings(env, "scans", scanId);
+  if (!record || record.userId !== user.uid || !isOwnedLeafImagePath(record.imagePath, user.uid)) {
+    throw new ApiError(404, "SCAN_NOT_FOUND", "This scan was not found in your history.");
+  }
+  const { bytes, contentType } = await downloadStorageObject(env, record.imagePath, maxImageBytes(env));
+  if (!hasExpectedSignature(bytes, contentType)) throw new ApiError(415, "IMAGE_MIME_MISMATCH", "The file content does not match its image type.");
+  const target = classOrder.includes(record.classId) ? record.classId : undefined;
+
+  const explainUrl = env.AI_EXPLAIN_URL || env.AI_INFERENCE_URL.replace(/\/predict\/?$/, "/explain");
+  const timeout = Math.min(Math.max(Number(env.AI_TIMEOUT_MS) || 60_000, 5_000), 120_000) + 30_000;
+  const response = await fetch(explainUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(env.AI_INFERENCE_TOKEN ? { Authorization: `Bearer ${env.AI_INFERENCE_TOKEN}` } : {}) },
+    body: JSON.stringify({ imageBase64: bytesToBase64(bytes), mimeType: contentType, targetClass: target }),
+    signal: AbortSignal.timeout(timeout)
+  });
+  if (!response.ok) {
+    console.error("Explain service error", response.status);
+    throw new ApiError(502, "EXPLAIN_FAILED", "The model service could not create the explanation map.");
+  }
+  let raw: unknown;
+  try { raw = await response.json(); }
+  catch { throw new ApiError(502, "INVALID_INFERENCE_RESPONSE", "The model service returned invalid JSON."); }
+  return { explanation: normalizeExplanation(raw, classOrder) };
+}
+
+export function normalizeExplanation(raw: unknown, classOrder: string[]) {
+  const bad = () => new ApiError(502, "INVALID_INFERENCE_RESPONSE", "The model service returned an invalid explanation.");
+  const body = (raw || {}) as Record<string, unknown>;
+  if (body.method !== "occlusion" || !Number.isInteger(body.grid) || typeof body.targetClass !== "string" || !classOrder.includes(body.targetClass)) throw bad();
+  if (!Array.isArray(body.cells) || body.cells.length > 100) throw bad();
+  const unit = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1.0001;
+  const cells = body.cells.map(c => {
+    const cell = (c || {}) as Record<string, unknown>;
+    if (![cell.x, cell.y, cell.w, cell.h].every(unit) || typeof cell.drop !== "number" || !Number.isFinite(cell.drop) || Math.abs(cell.drop) > 1) throw bad();
+    return { x: cell.x as number, y: cell.y as number, w: cell.w as number, h: cell.h as number, drop: cell.drop as number };
+  });
+  const base = Number(body.baseProbability);
+  return {
+    method: "occlusion" as const,
+    grid: body.grid as number,
+    targetClass: body.targetClass,
+    baseProbability: Number.isFinite(base) ? base : null,
+    cells,
+    dummy: body.dummy === true,
+    timingMs: Number.isFinite(Number(body.timingMs)) ? Math.round(Number(body.timingMs)) : null
+  };
 }
 
 /**

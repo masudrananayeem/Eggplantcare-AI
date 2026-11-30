@@ -9,6 +9,10 @@ The app never contains model weights or hard-coded predictions. Until a model is
 5. **Connect the Worker.** Secrets `AI_INFERENCE_URL=https://<host>/predict` and `AI_INFERENCE_TOKEN`. `/api/model` then shows the bundle in the app's *About the model* page.
 6. **Smoke test** with a few SOURCE validation images whose labels you know. Do not use the locked field test set for this.
 
+## Explanation map
+
+`/api/scans/:id/explain` (owner only) forwards the stored image to `<inference>/explain` (override with the Worker var `AI_EXPLAIN_URL`). The result is shown as an overlay and is not saved.
+
 ## Contract
 
 Request: `POST { "imageBase64": "...", "mimeType": "image/jpeg" }` with `Authorization: Bearer <token>`.

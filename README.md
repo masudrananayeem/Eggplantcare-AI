@@ -1,4 +1,4 @@
-# EggplantCare AI — BI-EDE thesis interface (v7)
+# EggplantCare AI — BI-EDE thesis interface (v8)
 
 Web interface for the **BI-EDE** thesis: background-robust ensemble deep learning for three-class eggplant leaf disease classification (**Healthy / Fungal leaf disease / Mosaic Virus**), trained on public white-background images and evaluated on pathologist-labelled field images.
 
@@ -27,7 +27,7 @@ Worker validates the 3-class contract → writes scans/{id} to Firestore (only t
 
 | Folder | What it is |
 |---|---|
-| `frontend/apps/web` | Grower app (English/বাংলা): analyze with photo check & camera, history (detail, print, delete), disease guide, how it works, **About the model** (live model card), profile |
+| `frontend/apps/web` | Grower app (English/বাংলা): analyze with photo check & camera, occlusion map ("where the models looked"), history (detail, print, delete), disease guide, how it works, **About the model** (live model card), profile |
 | `frontend/apps/admin` | Admin console (custom claim `admin: true`): exact per-class totals, model bundle status, paginated records |
 | `frontend/packages/shared` | API client, Firebase, **`thesis.ts` / `thesis.bn.ts` (single source of truth for classes, photo spec, model card — English and Bangla)** |
 | `backend` | Cloudflare Worker API (+ vitest tests) |
@@ -69,8 +69,8 @@ The web header then shows **“Test model connected”** in red, and every resul
 
 ```bash
 cd frontend && pnpm test && pnpm build      # 14 tests (translations, thesis content, flags, CSV) + type-check + build
-cd backend && npm test                      # 28 tests: contract, image checks, POST and DELETE /api/scans with mocked Google APIs
-cd inference-service && python -m pytest    # 27 tests: preprocessing, bundle verification, fusion, API
+cd backend && npm test                      # 31 tests: contract, image checks, scan create/delete/explain with mocked Google APIs
+cd inference-service && python -m pytest    # 34 tests: preprocessing, bundle verification, fusion, occlusion map, API
 ```
 
 The same three suites run in GitHub Actions (`.github/workflows/ci.yml`).

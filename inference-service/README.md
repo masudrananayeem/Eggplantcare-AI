@@ -9,6 +9,9 @@ Serves the **frozen** three-backbone ensemble (MobileNetV3-Small, EfficientNet-B
 | GET | `/health` | `{ ok, bundleId, dummy }` |
 | GET | `/model-info` | Public model card: class order, preprocessing, fusion, member SHA-256, manifest SHA-256 |
 | POST | `/predict` | Bearer `INFERENCE_TOKEN`; body `{ imageBase64, mimeType }` |
+| POST | `/explain` | Bearer token; body `{ imageBase64, mimeType, targetClass?, grid? }` → occlusion map cells `{x, y, w, h, drop}` in original-image fractions |
+
+`/explain` hides one grid cell at a time (filled with the normalization mean) and reports how much the fused probability of the target class drops. It needs grid² + 1 forward passes per model (50 for the default 7×7), so on a free CPU host it can take tens of seconds with ConvNeXt-Tiny. It is a qualitative display aid, not the thesis's Grad-CAM analysis (protocol §9.3), and is never stored.
 
 `/predict` response:
 

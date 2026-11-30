@@ -97,30 +97,53 @@ def decode_image(data: bytes, exif_transpose: bool) -> Image.Image:
         raise PreprocessError("could not read image orientation or colours") from exc
 
 
+@dataclass(frozen=True)
+class Layout:
+    """How the original (EXIF-corrected) image maps into the S×S tensor.
+
+    tensor_x = original_x * scale_x + offset_x   (same for y)
+    `resized` is the size the original is resized to before padding/cropping.
+    """
+    resized: tuple[int, int]
+    scale_x: float
+    scale_y: float
+    offset_x: int
+    offset_y: int
+
+
+def layout(width: int, height: int, cfg: PreprocessConfig) -> Layout:
+    s = cfg.input_size
+    if cfg.resize_mode == "resize":
+        return Layout((s, s), s / width, s / height, 0, 0)
+    if cfg.resize_mode == "letterbox":
+        scale = s / max(width, height)
+        nw, nh = max(1, round(width * scale)), max(1, round(height * scale))
+        return Layout((nw, nh), nw / width, nh / height, (s - nw) // 2, (s - nh) // 2)
+    # resize_center_crop (torchvision Resize(shorter) + CenterCrop)
+    r = int(cfg.resize_shorter_to or s)
+    if width <= height:
+        nw, nh = r, int(r * height / width)
+    else:
+        nw, nh = int(r * width / height), r
+    left = int(round((nw - s) / 2.0))
+    top = int(round((nh - s) / 2.0))
+    return Layout((nw, nh), nw / width, nh / height, -left, -top)
+
+
 def to_tensor(image: Image.Image, cfg: PreprocessConfig) -> np.ndarray:
     """Returns a float32 NCHW array of shape (1, 3, S, S)."""
     s = cfg.input_size
     resample = _INTERPOLATION[cfg.interpolation]
-    w, h = image.size
+    lay = layout(*image.size, cfg)
+    resized = image.resize(lay.resized, resample)
     if cfg.resize_mode == "resize":
-        image = image.resize((s, s), resample)
+        image = resized
     elif cfg.resize_mode == "letterbox":
-        scale = s / max(w, h)
-        nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
-        resized = image.resize((nw, nh), resample)
-        canvas = Image.new("RGB", (s, s), cfg.pad_rgb)
-        canvas.paste(resized, ((s - nw) // 2, (s - nh) // 2))
-        image = canvas
-    else:  # resize_center_crop (torchvision Resize(shorter) + CenterCrop)
-        r = int(cfg.resize_shorter_to or s)
-        if w <= h:
-            nw, nh = r, int(r * h / w)
-        else:
-            nw, nh = int(r * w / h), r
-        image = image.resize((nw, nh), resample)
-        left = int(round((nw - s) / 2.0))
-        top = int(round((nh - s) / 2.0))
-        image = image.crop((left, top, left + s, top + s))
+        image = Image.new("RGB", (s, s), cfg.pad_rgb)
+        image.paste(resized, (lay.offset_x, lay.offset_y))
+    else:
+        left, top = -lay.offset_x, -lay.offset_y
+        image = resized.crop((left, top, left + s, top + s))
     arr = np.asarray(image, dtype=np.float32) / 255.0
     arr = (arr - np.asarray(cfg.mean, dtype=np.float32)) / np.asarray(cfg.std, dtype=np.float32)
     return np.ascontiguousarray(arr.transpose(2, 0, 1)[None, ...], dtype=np.float32)

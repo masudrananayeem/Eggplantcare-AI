@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from .bundle import Bundle, load_bundle
+from .explain import DEFAULT_GRID, occlusion_map
 from .preprocess import PreprocessError, decode_image, to_tensor
 
 CONTRACT_VERSION = "bi-ede-inference/2"
@@ -84,8 +85,7 @@ def _check_token(request: Request) -> None:
         raise HTTPException(401, "invalid token")
 
 
-@app.post("/predict")
-async def predict(request: Request):
+async def _read_image(request: Request) -> tuple[bytes, dict]:
     _check_token(request)
     if int(request.headers.get("content-length") or 0) > MAX_IMAGE_BYTES * 1.4 + 4096:
         raise HTTPException(413, "image too large")
@@ -105,7 +105,12 @@ async def predict(request: Request):
         raise HTTPException(400, "imageBase64 is not valid base64")
     if not data or len(data) > MAX_IMAGE_BYTES:
         raise HTTPException(413, "image must be non-empty and within the size limit")
+    return data, body
 
+
+@app.post("/predict")
+async def predict(request: Request):
+    data, _ = await _read_image(request)
     bundle = _bundle()
     started = time.perf_counter()
 
@@ -140,6 +145,34 @@ async def predict(request: Request):
         },
         "timingMs": round(elapsed_ms, 1),
     }
+
+
+@app.post("/explain")
+async def explain(request: Request):
+    """Occlusion map for one image. Costs ~grid² extra forward passes per member."""
+    data, body = await _read_image(request)
+    bundle = _bundle()
+    target = body.get("targetClass")
+    if target is not None and target not in bundle.class_order:
+        raise HTTPException(400, "targetClass must be one of the bundle classes")
+    grid = body.get("grid", DEFAULT_GRID)
+    if not isinstance(grid, int):
+        raise HTTPException(400, "grid must be an integer")
+    started = time.perf_counter()
+
+    def run():
+        image = decode_image(data, bundle.preprocess.exif_transpose)
+        tensor = to_tensor(image, bundle.preprocess)
+        idx = bundle.class_order.index(target) if target else None
+        return occlusion_map(bundle, tensor, image.size, idx, grid)
+
+    try:
+        result = await run_in_threadpool(run)
+    except PreprocessError as exc:
+        raise HTTPException(422, str(exc))
+    result.update({"contractVersion": CONTRACT_VERSION, "bundleId": bundle.bundle_id, "dummy": bundle.dummy,
+                   "timingMs": round((time.perf_counter() - started) * 1000, 1)})
+    return result
 
 
 def _renormalize(p):

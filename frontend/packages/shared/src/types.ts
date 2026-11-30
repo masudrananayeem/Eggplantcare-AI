@@ -79,3 +79,16 @@ export type LiveModelInfo = {
     members?: { name?: string; sha256?: string }[];
   };
 };
+
+export type ExplanationCell = { x: number; y: number; w: number; h: number; drop: number };
+
+/** Occlusion map in original-image fractions (0–1). Qualitative only; never stored. */
+export type Explanation = {
+  method: "occlusion";
+  grid: number;
+  targetClass: string;
+  baseProbability: number | null;
+  cells: ExplanationCell[];
+  dummy: boolean;
+  timingMs: number | null;
+};

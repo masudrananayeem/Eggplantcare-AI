@@ -136,3 +136,17 @@ v6 আবার পরীক্ষা করে যা পাওয়া গে
 | Headless Chrome: বাংলা/ইংরেজি, desktop/mobile, photo check (অন্ধকার ছোট ছবি দিয়ে), print preview | Layout ঠিক, কোনো runtime error নেই |
 
 এখনো বাকি: Firebase emulator rules test, live deploy-এ end-to-end scan ও delete, Kaggle export script-এর প্রথম run, admin panel-এর বাংলা সংস্করণ।
+
+---
+
+## ৯. তৃতীয় আপডেট (v7 → v8): occlusion map
+
+| বিষয় | বিবরণ |
+|---|---|
+| কী যোগ হলো | Inference service-এ `/explain`, Worker-এ `/api/scans/:id/explain`, UI-তে overlay |
+| কেন occlusion, Grad-CAM নয় | ONNX bundle-এ gradient নেই; occlusion মডেল-নিরপেক্ষ, তিনটি backbone-এর সম্মিলিত (fused) ফলের উপর সরাসরি কাজ করে |
+| সঠিকতার যাচাই | ম্যাপের প্রতিটি ঘর letterbox padding বাদ দিয়ে মূল ছবির সঠিক অংশে বসে (test: ঘরগুলো মিলে পুরো ছবি ঢাকে); preprocessing refactor-এর পর tensor v7-এর সাথে হুবহু এক (test) |
+| Protocol-এর সাথে সম্পর্ক | §9.3 অনুযায়ী heatmap শুধু সহায়ক, প্রমাণ নয় — UI-তে এই সতর্কতা লেখা আছে। App-এর ম্যাপ thesis-এর Grad-CAM বা §9.2-এর matched occlusion test-এর বিকল্প নয়, কারণ সেখানে expert-marked lesion mask ও matched non-lesion control লাগে |
+| সীমাবদ্ধতা | ৭×৭ মোটা দাগ; patch-এর রং (normalization mean) নিজেই একটি পছন্দ; অনেক ছোট পরিবর্তন (< ০.৫ percentage point) ইচ্ছাকৃতভাবে দেখানো হয় না (display rule) |
+| যাচাই | Inference ৩৪/৩৪, backend ৩১/৩১, frontend ১৪/১৪ test; build সফল; dummy model-এর আসল `/explain` output দিয়ে বাংলা ও ইংরেজি overlay screenshot |
+

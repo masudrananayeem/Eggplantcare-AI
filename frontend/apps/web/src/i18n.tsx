@@ -295,6 +295,15 @@ const en = {
   "err.UNSUPPORTED_IMAGE": "Only JPEG, PNG and WebP images are supported.",
   "err.IMAGE_MIME_MISMATCH": "The file content does not match its image type.",
 
+  "explain.show": "Show where the models looked",
+  "explain.loading": "Computing the map (can take up to a minute)…",
+  "explain.hide": "Hide map",
+  "explain.showAgain": "Show map",
+  "explain.legend": "Red areas: hiding them lowered the probability of “{cls}” the most.",
+  "explain.caveat": "Coarse {grid}×{grid} occlusion map of the three models together. Qualitative only — it does not prove what the models rely on, and red on the leaf does not mean the prediction is correct.",
+  "explain.none": "Hiding any single area did not noticeably change the result.",
+  "explain.title": "Where did the models look?",
+  "err.EXPLAIN_FAILED": "The model service could not create the map. Try again later.",
   "nf.title": "Page not found",
   "nf.text": "This page may have moved or the address is incorrect.",
   "nf.back": "Back to overview"
@@ -592,6 +601,15 @@ const bn: Partial<Record<MessageKey, string>> = {
   "err.UNSUPPORTED_IMAGE": "শুধু JPEG, PNG ও WebP ছবি চলবে।",
   "err.IMAGE_MIME_MISMATCH": "ফাইলের ভেতরের তথ্য ছবির ধরনের সাথে মেলে না।",
 
+  "explain.show": "মডেল ছবির কোথায় দেখেছে দেখুন",
+  "explain.loading": "ম্যাপ তৈরি হচ্ছে (এক মিনিট পর্যন্ত লাগতে পারে)…",
+  "explain.hide": "ম্যাপ লুকান",
+  "explain.showAgain": "ম্যাপ দেখান",
+  "explain.legend": "লাল অংশ: এগুলো ঢেকে দিলে “{cls}”-এর probability সবচেয়ে বেশি কমেছে।",
+  "explain.caveat": "তিনটি মডেলের সম্মিলিত মোটা দাগের {grid}×{grid} occlusion ম্যাপ। শুধু ধারণা দেওয়ার জন্য — মডেল আসলে কীসের উপর নির্ভর করে তা প্রমাণ করে না, আর পাতার উপর লাল থাকলেই অনুমান সঠিক এমন নয়।",
+  "explain.none": "কোনো একটি অংশ ঢাকলে ফলাফল উল্লেখযোগ্যভাবে বদলায়নি।",
+  "explain.title": "মডেলগুলো কোথায় দেখেছে?",
+  "err.EXPLAIN_FAILED": "মডেল সার্ভার ম্যাপ তৈরি করতে পারেনি। পরে আবার চেষ্টা করুন।",
   "nf.title": "পাতাটি পাওয়া যায়নি",
   "nf.text": "পাতাটি সরানো হয়েছে বা ঠিকানা ভুল।",
   "nf.back": "সারসংক্ষেপে ফিরুন"

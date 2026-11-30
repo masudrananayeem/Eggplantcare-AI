@@ -1,5 +1,13 @@
 # Changelog
 
+## v8 — "Where did the models look?" occlusion map (2026-12-01)
+
+- **Inference service `POST /explain`**: occlusion sensitivity map for the fused ensemble. A 7×7 grid (4–10 allowed) of patches is replaced by the normalization mean; the drop in the target class's fused probability is returned per cell, already mapped back to the original image (letterbox padding, resize and centre-crop handled). ONNX-only, no gradients, so it works for all three backbones. Cost ≈ grid² + 1 forward passes per model.
+- Preprocessing refactored around one `layout()` function shared by `to_tensor` and the map, with a test that the tensor is bit-identical to v7.
+- **Worker `POST /api/scans/:id/explain`**: owner-only, re-reads the stored image, targets the saved predicted class, validates the map (cells inside the image, finite drops, study class only). Nothing is stored.
+- **UI**: "Show where the models looked" under the leaf image (Detect result and history), red overlay scaled by probability drop with a minimum threshold so tiny effects stay faint, hide/show toggle, legend and caveat in English and Bangla. Hidden in print.
+- Tests: inference 27 → 34, backend 28 → 31.
+
 ## v7 — Bangla UI, field-friendly upload, privacy controls (2026-11-30)
 
 ### UI

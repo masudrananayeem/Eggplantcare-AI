@@ -1,4 +1,4 @@
-import type { DashboardStats, HealthStatus, LiveModelInfo, ScanRecord, ScanResult } from "./types";
+import type { DashboardStats, Explanation, HealthStatus, LiveModelInfo, ScanRecord, ScanResult } from "./types";
 import { auth, db, storage } from "./firebase";
 import { CLASS_ORDER } from "./thesis";
 import type { User } from "firebase/auth";
@@ -158,6 +158,12 @@ export async function deleteMyScan(scanId: string): Promise<void> {
       if ((error as { code?: string })?.code !== "storage/object-not-found") console.warn("Scan image could not be deleted", error);
     });
   }
+}
+
+/** On-demand occlusion map for one of the user's saved scans (computed server-side, not stored). */
+export async function explainScan(scanId: string): Promise<Explanation> {
+  const { explanation } = await request<{ explanation: Explanation }>(`/api/scans/${encodeURIComponent(scanId)}/explain`, { method: "POST" }, 150_000);
+  return explanation;
 }
 
 /** Short-lived display URL for a private scan image (owner or admin per Storage rules). */

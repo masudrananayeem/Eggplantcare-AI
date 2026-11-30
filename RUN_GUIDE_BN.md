@@ -1,4 +1,4 @@
-# EggplantCare AI (v7) — ধাপে ধাপে চালানোর নির্দেশনা
+# EggplantCare AI (v8) — ধাপে ধাপে চালানোর নির্দেশনা
 
 এই project-এর চারটি অংশ:
 
@@ -119,8 +119,8 @@ Free host কিছুক্ষণ ব্যবহার না হলে ঘু
 ## ৯. Test চালানো
 ```bash
 cd frontend && pnpm test && pnpm build      # 14 test + type-check + build
-cd backend && npm test                      # 28 test
-cd inference-service && python -m pytest    # 27 test
+cd backend && npm test                      # 31 test
+cd inference-service && python -m pytest    # 34 test
 ```
 GitHub-এ push করলে `.github/workflows/ci.yml` এই তিনটি নিজে থেকে চালাবে।
 
@@ -155,4 +155,9 @@ GitHub-এ push করলে `.github/workflows/ci.yml` এই তিনটি �
 ## ১৩. Licence
 - Project-এর **source code** MIT License-এ (`LICENSE` ফাইল)। `Copyright` লাইনে চাইলে নিজের নাম বসাও।
 - MIT শুধু কোডের জন্য। পাবলিক dataset (নিজস্ব CC BY 4.0 licence), তোমার মাঠের ছবি ও pathologist label, trained model weight এবং user-এর upload করা ছবি এর আওতায় নয়।
+
+## ১৪. v8: “মডেল ছবির কোথায় দেখেছে” (occlusion map)
+- Result-এর ছবির নিচে বাটন। চাপলে সার্ভার ছবিটিকে ৭×৭ ভাগে ভাগ করে একেকটি অংশ ঢেকে দেখে অনুমিত শ্রেণির probability কতটা কমে; যত বেশি কমে, ছবিতে তত গাঢ় লাল।
+- এতে ৫০ বার করে তিনটি মডেল চলে, তাই free CPU সার্ভারে ১০–৬০ সেকেন্ড লাগতে পারে। ফল সংরক্ষিত হয় না।
+- **Thesis-এ সতর্কতা:** এটা শুধু অ্যাপের জন্য ধারণা দেওয়ার ছবি। Thesis-এর Grad-CAM (§9.3) বা occlusion test (§9.2)-এর বিকল্প নয়, আর অ্যাপের user-ছবিতে বানানো ম্যাপ thesis-এর ফল হিসেবে ব্যবহার করা যাবে না।
 

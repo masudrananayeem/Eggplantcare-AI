@@ -45,8 +45,8 @@
     "checkpointPolicy": "none",
     "seed": 0,
     "inputSize": 224,
-    "manifestSha256": "c8828033f6611eadc20aae9f130c42d965ad770d1c8eea2eeb8fb8755488bacb",
+    "manifestSha256": "47475a98ac123cc784e5e822cd10f6a4b41e3df643bd5889dc1e17406f203272",
     "dummy": true
   },
-  "timingMs": 3.2
+  "timingMs": 3.1
 }
