@@ -102,3 +102,37 @@ Admin: সঠিক class total, model bundle panel, class-order mismatch warnin
 | `wrangler deploy --dry-run` (rate-limit binding সহ) | সফল bundle |
 | Local run: inference service + `wrangler dev` Worker → `/api/health`, `/api/model` | কাজ করেছে |
 | Headless Chrome screenshot (desktop + mobile, web + admin) | Layout যাচাই, runtime error নেই (শুধু sandbox-এ Google Fonts block) |
+
+---
+
+## ৮. দ্বিতীয় পর্যালোচনা (v6 → v7)
+
+v6 আবার পরীক্ষা করে যা পাওয়া গেছে এবং ঠিক করা হয়েছে:
+
+| # | ধরন | পাওয়া গেছে | v7-এ সমাধান |
+|---|---|---|---|
+| R1 | Bug | Model server-এ খারাপ EXIF থাকা ছবি 500 error দিত | 422 “could not read image orientation” |
+| R2 | Performance | Inference event loop আটকে রাখত — scan চলার সময় `/health` সাড়া দিত না | CPU কাজ আলাদা thread-এ |
+| R3 | Privacy | User নিজের scan/ছবি মুছতে পারত না | Worker `DELETE /api/scans/:id` (মালিকানা যাচাই) + browser ছবি মোছে |
+| R4 | UX (কৃষক) | পুরো app শুধু ইংরেজিতে | বাংলা/English toggle, বাংলা সংখ্যা ও তারিখ |
+| R5 | UX | খারাপ ছবির আগাম সতর্কতা নেই | Photo check (শুধু পরামর্শ; ছবি বদলায় না, threshold test set থেকে নেওয়া নয়) |
+| R6 | UX | Extension officer-কে দেখানোর মতো রিপোর্ট নেই | Print / PDF রিপোর্ট |
+| R7 | UX | Flag-এর ব্যাখ্যা শুধু hover-এ (mobile-এ দেখা যেত না) | ব্যাখ্যা সরাসরি লেখা |
+| R8 | UX | Test-model সতর্কতা দুবার দেখাত | একবার, শীর্ষে |
+| R9 | Quality | Frontend-এ কোনো test ছিল না; CI ছিল না | ১৪টি frontend test + GitHub Actions |
+
+### Thesis-এর দিক থেকে নোট
+- বাংলা লেখা ইংরেজি লেখার অনুবাদ মাত্র; class-এর সংজ্ঞা বা দাবি বদলানো হয়নি। Pathologist-এর লিখিত উত্তর এলে দুটো ফাইল একসাথে হালনাগাদ করতে হবে।
+- Photo check-এর threshold (ছোট দিক < ৪০০ px, গড় উজ্জ্বলতা < ৪৫, ৩৫%-এর বেশি প্রায়-সাদা pixel) UI-এর সাধারণ অনুমান; field test set দেখে ঠিক করা হয়নি, এবং thesis-এ এগুলো ব্যবহার করা যাবে না।
+- Scan delete করলে সেই ছবির SHA-256 রেকর্ডও মুছে যায় — app-এর ছবি কখনো research dataset-এ না যাওয়ায় এতে thesis-এর কোনো প্রমাণ হারায় না।
+
+### যাচাই (v7)
+| যাচাই | ফল |
+|---|---|
+| Frontend test (অনুবাদ সম্পূর্ণতা, thesis content, flags, CSV) | ১৪/১৪ |
+| Backend test (scan delete সহ) | ২৮/২৮ |
+| Inference service test | ২৭/২৭ |
+| Web + admin production build | সফল |
+| Headless Chrome: বাংলা/ইংরেজি, desktop/mobile, photo check (অন্ধকার ছোট ছবি দিয়ে), print preview | Layout ঠিক, কোনো runtime error নেই |
+
+এখনো বাকি: Firebase emulator rules test, live deploy-এ end-to-end scan ও delete, Kaggle export script-এর প্রথম run, admin panel-এর বাংলা সংস্করণ।

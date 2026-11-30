@@ -3,23 +3,24 @@ import { Sprout, X } from "lucide-react";
 import { createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmailAndPassword, updateProfile } from "firebase/auth";
 import { auth, createUserProfile, PROFILE_LIMITS } from "@eggplant/shared";
 import { Field } from "./ui";
+import { useI18n, type MessageKey } from "../i18n";
 
 export const emptyProfile = { fullName: "", phone: "", location: "", farmSize: "", cropVariety: "", bio: "" };
 
-/** Turns Firebase Auth error codes into plain messages. */
-export function authMessage(error: unknown): string {
+/** Firebase Auth error code → message key. */
+export function authMessageKey(error: unknown): MessageKey | null {
   const code = typeof error === "object" && error && "code" in error ? String((error as { code: unknown }).code) : "";
-  const map: Record<string, string> = {
-    "auth/invalid-credential": "Email or password is incorrect.",
-    "auth/wrong-password": "Email or password is incorrect.",
-    "auth/user-not-found": "Email or password is incorrect.",
-    "auth/email-already-in-use": "An account with this email already exists. Try signing in.",
-    "auth/weak-password": "Choose a stronger password (at least 6 characters).",
-    "auth/invalid-email": "Enter a valid email address.",
-    "auth/too-many-requests": "Too many attempts. Wait a few minutes and try again.",
-    "auth/network-request-failed": "Network problem. Check your connection and try again."
+  const map: Record<string, MessageKey> = {
+    "auth/invalid-credential": "auth.err.invalid",
+    "auth/wrong-password": "auth.err.invalid",
+    "auth/user-not-found": "auth.err.invalid",
+    "auth/email-already-in-use": "auth.err.exists",
+    "auth/weak-password": "auth.err.weak",
+    "auth/invalid-email": "auth.err.email",
+    "auth/too-many-requests": "auth.err.many",
+    "auth/network-request-failed": "auth.err.network"
   };
-  return map[code] || (error instanceof Error ? error.message : "Authentication failed.");
+  return map[code] || null;
 }
 
 export function AuthDialog({ mode, onModeChange, onClose }: { mode: "signin" | "signup"; onModeChange: (m: "signin" | "signup") => void; onClose: () => void }) {
@@ -30,6 +31,8 @@ export function AuthDialog({ mode, onModeChange, onClose }: { mode: "signin" | "
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "error" | "ok"; text: string } | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const { t } = useI18n();
+  const authMessage = (error: unknown) => { const key = authMessageKey(error); return key ? t(key) : error instanceof Error ? error.message : t("auth.err.generic"); };
 
   useEffect(() => {
     dialogRef.current?.querySelector<HTMLInputElement>("input")?.focus();
@@ -41,8 +44,8 @@ export function AuthDialog({ mode, onModeChange, onClose }: { mode: "signin" | "
   async function submit(e: FormEvent) {
     e.preventDefault();
     setMessage(null);
-    if (mode === "signup" && password !== confirm) { setMessage({ tone: "error", text: "Passwords do not match." }); return; }
-    if (!auth) { setMessage({ tone: "error", text: "Firebase is not configured yet. Add your Firebase settings in frontend/.env to enable accounts." }); return; }
+    if (mode === "signup" && password !== confirm) { setMessage({ tone: "error", text: t("auth.mismatch") }); return; }
+    if (!auth) { setMessage({ tone: "error", text: t("auth.noFirebase") }); return; }
     setBusy(true);
     try {
       if (mode === "signin") await signInWithEmailAndPassword(auth, email.trim(), password);
@@ -56,15 +59,15 @@ export function AuthDialog({ mode, onModeChange, onClose }: { mode: "signin" | "
       setMessage({
         tone: "error",
         text: auth?.currentUser && mode === "signup"
-          ? `Account created, but profile setup needs attention. Open My profile and save your details again. (${authMessage(err)})`
+          ? `${t("auth.partial")} (${authMessage(err)})`
           : authMessage(err)
       });
     } finally { setBusy(false); }
   }
 
   async function resetPassword() {
-    if (!auth || !email.trim()) { setMessage({ tone: "error", text: "Enter your email address first." }); return; }
-    try { await sendPasswordResetEmail(auth, email.trim()); setMessage({ tone: "ok", text: "If an account exists for this email, a reset link has been sent." }); }
+    if (!auth || !email.trim()) { setMessage({ tone: "error", text: t("auth.emailFirst") }); return; }
+    try { await sendPasswordResetEmail(auth, email.trim()); setMessage({ tone: "ok", text: t("auth.resetSent") }); }
     catch (err) { setMessage({ tone: "error", text: authMessage(err) }); }
   }
 
@@ -73,28 +76,28 @@ export function AuthDialog({ mode, onModeChange, onClose }: { mode: "signin" | "
   return <div className="fixed inset-0 z-50 bg-[#102319]/60 backdrop-blur-sm grid place-items-center p-3 overflow-y-auto" onClick={onClose}>
     <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="account-dialog-title" className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl p-6 md:p-8 my-auto" onClick={e => e.stopPropagation()}>
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3"><div className="w-12 h-12 rounded-2xl bg-mint text-forest grid place-items-center"><Sprout/></div><div><div className="font-extrabold text-lg">EggplantCare AI</div><div className="text-xs text-slate-400">Eggplant leaf screening workspace</div></div></div>
-        <button type="button" aria-label="Close account dialog" onClick={onClose} className="text-slate-400 hover:text-slate-700"><X/></button>
+        <div className="flex items-center gap-3"><div className="w-12 h-12 rounded-2xl bg-mint text-forest grid place-items-center"><Sprout/></div><div><div className="font-extrabold text-lg">EggplantCare AI</div><div className="text-xs text-slate-400">{t("auth.sub")}</div></div></div>
+        <button type="button" aria-label={t("close")} onClick={onClose} className="text-slate-400 hover:text-slate-700"><X/></button>
       </div>
-      <h2 id="account-dialog-title" className="font-extrabold text-2xl mt-6">{mode === "signin" ? "Welcome back" : "Create your grower account"}</h2>
-      <p className="text-sm text-slate-500 mt-2">{mode === "signin" ? "Sign in to analyze leaves and see your saved scans." : "Only email and password are required. Farm details are optional."}</p>
+      <h2 id="account-dialog-title" className="font-extrabold text-2xl mt-6">{mode === "signin" ? t("auth.welcome") : t("auth.create")}</h2>
+      <p className="text-sm text-slate-500 mt-2">{mode === "signin" ? t("auth.signinLead") : t("auth.signupLead")}</p>
       <form className="mt-5 space-y-4" onSubmit={submit}>
         {mode === "signup" && <div className="grid sm:grid-cols-2 gap-3">
-          <Field label="Full name" value={signup.fullName} onChange={set("fullName")} placeholder="Your name" maxLength={PROFILE_LIMITS.fullName} autoComplete="name"/>
-          <Field label="Phone number" value={signup.phone} onChange={set("phone")} placeholder="+880 1XXXXXXXXX" maxLength={PROFILE_LIMITS.phone} autoComplete="tel"/>
-          <Field label="District / Location" value={signup.location} onChange={set("location")} placeholder="e.g. Gazipur, Bangladesh" maxLength={PROFILE_LIMITS.location}/>
-          <Field label="Farm size" value={signup.farmSize} onChange={set("farmSize")} placeholder="e.g. 20 decimals" maxLength={PROFILE_LIMITS.farmSize}/>
-          <Field label="Eggplant variety" value={signup.cropVariety} onChange={set("cropVariety")} placeholder="e.g. BARI Begun-8" maxLength={PROFILE_LIMITS.cropVariety}/>
+          <Field label={t("f.fullName")} value={signup.fullName} onChange={set("fullName")} placeholder={t("f.fullNamePh")} maxLength={PROFILE_LIMITS.fullName} autoComplete="name"/>
+          <Field label={t("f.phone")} value={signup.phone} onChange={set("phone")} placeholder="+880 1XXXXXXXXX" maxLength={PROFILE_LIMITS.phone} autoComplete="tel"/>
+          <Field label={t("f.location")} value={signup.location} onChange={set("location")} placeholder={t("f.locationPh")} maxLength={PROFILE_LIMITS.location}/>
+          <Field label={t("f.farmSize")} value={signup.farmSize} onChange={set("farmSize")} placeholder={t("f.farmSizePh")} maxLength={PROFILE_LIMITS.farmSize}/>
+          <Field label={t("f.variety")} value={signup.cropVariety} onChange={set("cropVariety")} placeholder={t("f.varietyPh")} maxLength={PROFILE_LIMITS.cropVariety}/>
         </div>}
-        <Field label="Email address" value={email} onChange={setEmail} type="email" placeholder="you@example.com" required autoComplete="email"/>
-        <Field label="Password" value={password} onChange={setPassword} type="password" placeholder={mode === "signup" ? "At least 6 characters" : "Your password"} required autoComplete={mode === "signup" ? "new-password" : "current-password"}/>
-        {mode === "signup" && <Field label="Confirm password" value={confirm} onChange={setConfirm} type="password" placeholder="Re-enter your password" required autoComplete="new-password"/>}
-        {mode === "signin" && <button type="button" className="text-sm text-leaf font-bold" onClick={() => void resetPassword()}>Forgot password?</button>}
+        <Field label={t("f.email")} value={email} onChange={setEmail} type="email" placeholder="you@example.com" required autoComplete="email"/>
+        <Field label={t("f.password")} value={password} onChange={setPassword} type="password" placeholder={mode === "signup" ? t("f.passwordNew") : t("f.passwordCur")} required autoComplete={mode === "signup" ? "new-password" : "current-password"}/>
+        {mode === "signup" && <Field label={t("f.confirm")} value={confirm} onChange={setConfirm} type="password" placeholder={t("f.confirmPh")} required autoComplete="new-password"/>}
+        {mode === "signin" && <button type="button" className="text-sm text-leaf font-bold" onClick={() => void resetPassword()}>{t("auth.forgot")}</button>}
         {message && <p role="alert" className={`text-sm rounded-xl p-3 ${message.tone === "ok" ? "text-forest bg-mint" : "text-rose-700 bg-rose-50"}`}>{message.text}</p>}
-        <button disabled={busy} className="btn-primary w-full mt-1">{busy ? "Please wait…" : mode === "signin" ? "Sign in" : "Create my account"}</button>
+        <button disabled={busy} className="btn-primary w-full mt-1">{busy ? t("auth.wait") : mode === "signin" ? t("auth.signIn") : t("auth.createBtn")}</button>
       </form>
-      <p className="text-sm text-slate-500 text-center mt-5">{mode === "signin" ? "New to EggplantCare?" : "Already have an account?"} <button className="text-leaf font-bold" onClick={() => { onModeChange(mode === "signin" ? "signup" : "signin"); setMessage(null); }}>{mode === "signin" ? "Create account" : "Sign in"}</button></p>
-      <p className="text-xs text-slate-400 mt-4 text-center">Credentials are handled by Firebase Authentication. Leaf photos are private to your account — see “About the model” for how data is used.</p>
+      <p className="text-sm text-slate-500 text-center mt-5">{mode === "signin" ? t("auth.newHere") : t("auth.have")} <button className="text-leaf font-bold" onClick={() => { onModeChange(mode === "signin" ? "signup" : "signin"); setMessage(null); }}>{mode === "signin" ? t("auth.createLink") : t("auth.signIn")}</button></p>
+      <p className="text-xs text-slate-400 mt-4 text-center">{t("auth.foot")}</p>
     </div>
   </div>;
 }

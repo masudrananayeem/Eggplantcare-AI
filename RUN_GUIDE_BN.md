@@ -1,4 +1,4 @@
-# EggplantCare AI (v6) — ধাপে ধাপে চালানোর নির্দেশনা
+# EggplantCare AI (v7) — ধাপে ধাপে চালানোর নির্দেশনা
 
 এই project-এর চারটি অংশ:
 
@@ -118,13 +118,14 @@ Free host কিছুক্ষণ ব্যবহার না হলে ঘু
 
 ## ৯. Test চালানো
 ```bash
-cd backend && npm test                      # 24 test
+cd frontend && pnpm test && pnpm build      # 14 test + type-check + build
+cd backend && npm test                      # 28 test
 cd inference-service && python -m pytest    # 27 test
-cd frontend && pnpm build                   # type-check + build
 ```
+GitHub-এ push করলে `.github/workflows/ci.yml` এই তিনটি নিজে থেকে চালাবে।
 
 ## ১০. Thesis-এর সাথে মিল রাখতে যা edit করবে
-সব একটি ফাইলে: `frontend/packages/shared/src/thesis.ts`
+ইংরেজি লেখা `frontend/packages/shared/src/thesis.ts`-এ, বাংলা লেখা পাশের `thesis.bn.ts`-এ — **দুটো একসাথে** বদলাবে (test দুটোর গঠন মিলিয়ে দেখে)। অ্যাপের বাকি বাংলা লেখা `frontend/apps/web/src/i18n.tsx`-এ।
 - Pathologist-এর লিখিত উত্তর পাওয়ার পর Fungal/Mosaic class-এর বর্ণনা ও `studyNote` আপডেট করো।
 - Stage 1-এ `deployment_input_spec.md` lock হলে `DEPLOYMENT_INPUT_SPEC.tips` বদলে `status: "locked"` করো।
 - Stage 5-এর frozen result এলে তবেই `MODEL_CARD.evaluation` পূরণ করো (CI সহ)।
@@ -142,3 +143,16 @@ cd frontend && pnpm build                   # type-check + build
 | `UNAUTHORIZED` | sign in করো; Worker-এর `FIREBASE_PROJECT_ID` মিলিয়ে দেখো |
 | Firestore index error | rules/indexes deploy করো, কয়েক মিনিট অপেক্ষা করো |
 | `auth/operation-not-allowed` | Firebase-এ Email/Password enable করো |
+
+## ১২. v7-এর নতুন ফিচার কোথায়
+- **বাংলা/English:** উপরে ডান দিকের ভাষা বাটন। পছন্দ browser-এ মনে থাকে।
+- **ছবি যাচাই:** ছবি বাছাইয়ের পর কম রেজোলিউশন, অন্ধকার বা অতিরিক্ত আলো হলে সতর্ক করে — ছবি বদলায় না।
+- **ছবি তুলুন / গ্যালারি:** মোবাইলে সরাসরি পেছনের ক্যামেরা খোলে।
+- **প্রিন্ট / PDF:** result-এর উপরে বাটন; browser-এর print dialog-এ “Save as PDF” বেছে নাও।
+- **স্ক্যান মুছুন:** Scan history → Details → Delete scan। Record ও ছবি দুটোই মুছে যায়।
+- **ফোনে install:** Chrome-এ “Add to Home screen”।
+
+## ১৩. Licence
+- Project-এর **source code** MIT License-এ (`LICENSE` ফাইল)। `Copyright` লাইনে চাইলে নিজের নাম বসাও।
+- MIT শুধু কোডের জন্য। পাবলিক dataset (নিজস্ব CC BY 4.0 licence), তোমার মাঠের ছবি ও pathologist label, trained model weight এবং user-এর upload করা ছবি এর আওতায় নয়।
+

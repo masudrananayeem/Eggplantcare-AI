@@ -2,7 +2,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { ApiError } from "./errors";
 import { CONTRACT_V2, normalizeInference, parseClassOrder, type NormalizedInference } from "./contract";
 import { ALLOWED_IMAGE_TYPES, bytesToBase64, hasExpectedSignature, isOwnedLeafImagePath, sha256Hex } from "./image";
-import { createFirestoreDocument, downloadStorageObject, FsInt, type GoogleEnv } from "./google";
+import { createFirestoreDocument, deleteFirestoreDocument, downloadStorageObject, FsInt, getFirestoreStrings, type GoogleEnv } from "./google";
 
 interface RateLimiter { limit(options: { key: string }): Promise<{ success: boolean }> }
 
@@ -36,7 +36,7 @@ export default {
     const origin = request.headers.get("Origin") || "";
     const allowed = (env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
     const cors: Record<string, string> = {
-      "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+      "Access-Control-Allow-Methods": "GET,POST,DELETE,OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type,Authorization",
       "Access-Control-Max-Age": "86400",
       "Vary": "Origin"
@@ -66,6 +66,11 @@ export default {
 
       if (url.pathname === "/api/scans" && request.method === "POST") {
         return json(await createScan(request, env), 200, cors);
+      }
+
+      const scanMatch = url.pathname.match(/^\/api\/scans\/([A-Za-z0-9_-]{1,64})$/);
+      if (scanMatch && request.method === "DELETE") {
+        return json(await deleteScan(request, env, scanMatch[1]), 200, cors);
       }
 
       if (url.pathname === "/api/scans" && request.method === "GET") {
@@ -150,6 +155,21 @@ async function createScan(request: Request, env: Env) {
     userId: user.uid
   });
   return { result };
+}
+
+/**
+ * Deletes the caller's own scan record. The browser then deletes the image itself
+ * (Storage rules allow the owner to delete), so the Worker keeps read-only Storage access.
+ */
+async function deleteScan(request: Request, env: Env, scanId: string) {
+  const user = await authenticate(request, env);
+  if (!user) throw new ApiError(401, "UNAUTHORIZED", "Please sign in.");
+  const record = await getFirestoreStrings(env, "scans", scanId);
+  // Same response for "missing" and "someone else's" so IDs cannot be probed.
+  if (!record || record.userId !== user.uid) throw new ApiError(404, "SCAN_NOT_FOUND", "This scan was not found in your history.");
+  await deleteFirestoreDocument(env, "scans", scanId);
+  const imagePath = isOwnedLeafImagePath(record.imagePath, user.uid) ? record.imagePath : null;
+  return { deleted: true, imagePath };
 }
 
 export function buildScanResult(

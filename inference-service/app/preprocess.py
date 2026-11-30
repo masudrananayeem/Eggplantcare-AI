@@ -89,9 +89,12 @@ def decode_image(data: bytes, exif_transpose: bool) -> Image.Image:
         raise PreprocessError("could not decode image") from exc
     if image.format not in {"JPEG", "PNG", "WEBP"}:
         raise PreprocessError(f"unsupported image format {image.format}")
-    if exif_transpose:
-        image = ImageOps.exif_transpose(image)
-    return image.convert("RGB")
+    try:
+        if exif_transpose:
+            image = ImageOps.exif_transpose(image)
+        return image.convert("RGB")
+    except Exception as exc:  # malformed EXIF / mode conversion problems
+        raise PreprocessError("could not read image orientation or colours") from exc
 
 
 def to_tensor(image: Image.Image, cfg: PreprocessConfig) -> np.ndarray:

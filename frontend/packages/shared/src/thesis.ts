@@ -150,3 +150,23 @@ export const MODEL_CARD = {
    */
   evaluation: null as null | { cohort: string; macroF1: string; ci95: string; source: string }
 };
+
+// ---------------------------------------------------------------------------
+// Localized view of the thesis content (English is canonical; Bangla in thesis.bn.ts)
+// ---------------------------------------------------------------------------
+import { CLASSES_BN, DEPLOYMENT_TIPS_BN, MODEL_CARD_BN, OUT_OF_SCOPE_BN } from "./thesis.bn";
+
+export type Lang = "en" | "bn";
+
+export function thesisText(lang: Lang) {
+  if (lang === "bn") {
+    const classes = Object.fromEntries(CLASS_ORDER.map(id => [id, { ...CLASSES[id], ...CLASSES_BN[id] }])) as Record<ClassId, ClassInfo>;
+    return {
+      classes,
+      outOfScope: OUT_OF_SCOPE_BN,
+      tips: DEPLOYMENT_TIPS_BN,
+      modelCard: { ...MODEL_CARD, ...MODEL_CARD_BN }
+    };
+  }
+  return { classes: CLASSES, outOfScope: OUT_OF_SCOPE, tips: DEPLOYMENT_INPUT_SPEC.tips, modelCard: MODEL_CARD };
+}

@@ -1,5 +1,28 @@
 # Changelog
 
+## v7 — Bangla UI, field-friendly upload, privacy controls (2026-11-30)
+
+### UI
+- **English / বাংলা toggle** in the header for the whole grower app (all pages, errors, flags, dates and numbers in Bangla digits). Choice is remembered; Bangla browsers start in Bangla. Bangla thesis texts live in `packages/shared/src/thesis.bn.ts`, next to the English canonical text.
+- **Photo check** after choosing an image: warns about low resolution, very dark or over-exposed photos. Advisory only — the uploaded file is never changed.
+- **Take a photo / Choose from gallery** buttons (rear camera on phones).
+- **Print / save PDF** report for a result (page or history dialog) with a report header and disclaimer; navigation is hidden in print.
+- **Delete scan** from the history dialog (record + photo).
+- Scan history shows cards on phones and a table on larger screens; review flags now show their explanation, not only a label.
+- Installable on phones (web app manifest + icons); page titles follow the current page; dialogs lock background scrolling and focus the close button.
+
+### Backend / model server
+- Worker `DELETE /api/scans/:id`: ownership checked server-side (404 for missing or someone else's scan), deletes with `currentDocument.exists`; the browser then removes the photo. No new IAM role needed.
+- Inference service: CPU work moved off the event loop (health checks stay responsive); malformed EXIF returns 422 instead of 500.
+
+### Licence
+- Added MIT `LICENSE` for the source code; `"license": "MIT"` in every package.json. README explains that datasets, field images, model weights and user photos are not covered.
+
+### Quality
+- Frontend unit tests (14): every English UI string has a Bangla translation with the same placeholders, Bangla thesis content mirrors the English structure, review flags, CSV escaping.
+- Backend tests 24 → 28 (scan deletion).
+- GitHub Actions CI (`.github/workflows/ci.yml`) runs all three test suites and the frontend build.
+
 ## v6 — thesis-aligned interface (2026-11-30)
 
 ### Thesis alignment

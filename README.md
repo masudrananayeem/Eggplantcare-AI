@@ -1,4 +1,4 @@
-# EggplantCare AI — BI-EDE thesis interface (v6)
+# EggplantCare AI — BI-EDE thesis interface (v7)
 
 Web interface for the **BI-EDE** thesis: background-robust ensemble deep learning for three-class eggplant leaf disease classification (**Healthy / Fungal leaf disease / Mosaic Virus**), trained on public white-background images and evaluated on pathologist-labelled field images.
 
@@ -27,9 +27,9 @@ Worker validates the 3-class contract → writes scans/{id} to Firestore (only t
 
 | Folder | What it is |
 |---|---|
-| `frontend/apps/web` | Grower app: analyze, history (+detail view), disease guide, how it works, **About the model** (live model card), profile |
+| `frontend/apps/web` | Grower app (English/বাংলা): analyze with photo check & camera, history (detail, print, delete), disease guide, how it works, **About the model** (live model card), profile |
 | `frontend/apps/admin` | Admin console (custom claim `admin: true`): exact per-class totals, model bundle status, paginated records |
-| `frontend/packages/shared` | API client, Firebase, **`thesis.ts` (single source of truth for classes, photo spec, model card)** |
+| `frontend/packages/shared` | API client, Firebase, **`thesis.ts` / `thesis.bn.ts` (single source of truth for classes, photo spec, model card — English and Bangla)** |
 | `backend` | Cloudflare Worker API (+ vitest tests) |
 | `inference-service` | Ensemble model server for the frozen ONNX bundle (+ pytest tests, Dockerfile) |
 | `kaggle/export_app_bundle.py` | Run in Kaggle after the Stage 4 freeze: checkpoints → ONNX bundle + parity reference |
@@ -68,10 +68,12 @@ The web header then shows **“Test model connected”** in red, and every resul
 ## Tests
 
 ```bash
-cd backend && npm test                      # 24 tests: contract, image checks, full POST /api/scans with mocked Google APIs
+cd frontend && pnpm test && pnpm build      # 14 tests (translations, thesis content, flags, CSV) + type-check + build
+cd backend && npm test                      # 28 tests: contract, image checks, POST and DELETE /api/scans with mocked Google APIs
 cd inference-service && python -m pytest    # 27 tests: preprocessing, bundle verification, fusion, API
-cd frontend && pnpm build                   # type-check + production build of web and admin
 ```
+
+The same three suites run in GitHub Actions (`.github/workflows/ci.yml`).
 
 ## Deploy (summary — details in RUN_GUIDE_BN.md and docs/DEPLOYMENT.md)
 
@@ -86,3 +88,15 @@ cd frontend && pnpm build                   # type-check + production build of w
 - Photos uploaded through the app are **not** part of the thesis training, validation or locked field test sets.
 - Interface warnings (“low top probability”, “models disagree”) are display heuristics, not calibrated thresholds or thesis results.
 - Evaluation numbers go into `MODEL_CARD.evaluation` (`packages/shared/src/thesis.ts`) only from frozen Stage 5 outputs.
+
+## License
+
+The **source code** in this repository is released under the [MIT License](./LICENSE).
+
+The MIT License does **not** cover:
+
+- the public source dataset (Howlader et al., Mendeley Data, reported as CC BY 4.0 — verify and cite it under its own licence);
+- the self-collected field images and pathologist labels (private research data; shared only with consent and permission);
+- trained model weights / ONNX bundles, unless you publish them separately with their own licence;
+- photos users upload through the app.
+

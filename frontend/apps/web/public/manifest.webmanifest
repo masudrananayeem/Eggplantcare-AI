@@ -1,0 +1,14 @@
+{
+  "name": "EggplantCare AI",
+  "short_name": "EggplantCare",
+  "description": "Research prototype: screens eggplant leaf photos for Healthy, Fungal leaf disease and Mosaic Virus.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f8f5",
+  "theme_color": "#174b32",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

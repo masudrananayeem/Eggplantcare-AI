@@ -34,11 +34,13 @@ export function ServiceProvider({ children }: { children: ReactNode }) {
 
 export const useService = () => useContext(ServiceContext);
 
-export function serviceSummary(s: ServiceState): { tone: "good" | "warn" | "bad"; text: string } {
-  if (s.checking && !s.health) return { tone: "warn", text: "Checking service…" };
-  if (!s.apiReady) return { tone: "bad", text: "API offline" };
-  if (!s.health?.aiConfigured) return { tone: "warn", text: "Model not connected" };
-  if (s.model?.info?.dummy) return { tone: "bad", text: "Test model connected" };
-  if (s.model && s.model.reachable === false) return { tone: "warn", text: "Model host unreachable" };
-  return { tone: "good", text: "Model connected" };
+export type StatusKey = "status.checking" | "status.apiOffline" | "status.notConnected" | "status.test" | "status.unreachable" | "status.connected";
+
+export function serviceSummary(s: ServiceState): { tone: "good" | "warn" | "bad"; key: StatusKey } {
+  if (s.checking && !s.health) return { tone: "warn", key: "status.checking" };
+  if (!s.apiReady) return { tone: "bad", key: "status.apiOffline" };
+  if (!s.health?.aiConfigured) return { tone: "warn", key: "status.notConnected" };
+  if (s.model?.info?.dummy) return { tone: "bad", key: "status.test" };
+  if (s.model && s.model.reachable === false) return { tone: "warn", key: "status.unreachable" };
+  return { tone: "good", key: "status.connected" };
 }

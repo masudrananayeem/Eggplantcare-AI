@@ -134,3 +134,37 @@ export async function createFirestoreDocument(env: GoogleEnv, collection: string
     throw new ApiError(502, "DATABASE_WRITE_FAILED", "Could not save the scan record. Please try again.");
   }
 }
+
+function documentUrl(env: GoogleEnv, collection: string, id: string) {
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/(default)/documents/${collection}/${encodeURIComponent(id)}`;
+}
+
+/** Reads top-level string fields of a document; null if it does not exist. */
+export async function getFirestoreStrings(env: GoogleEnv, collection: string, id: string): Promise<Record<string, string> | null> {
+  const token = await getAccessToken(env);
+  const response = await fetch(documentUrl(env, collection, id), { headers: { Authorization: `Bearer ${token}` } });
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    console.error("Firestore read failed", response.status);
+    throw new ApiError(502, "DATABASE_READ_FAILED", "Could not read the scan record. Please try again.");
+  }
+  const body = await response.json() as { fields?: Record<string, { stringValue?: string }> };
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(body.fields || {})) {
+    if (typeof value?.stringValue === "string") out[key] = value.stringValue;
+  }
+  return out;
+}
+
+export async function deleteFirestoreDocument(env: GoogleEnv, collection: string, id: string) {
+  const token = await getAccessToken(env);
+  const response = await fetch(`${documentUrl(env, collection, id)}?currentDocument.exists=true`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (response.status === 404) throw new ApiError(404, "SCAN_NOT_FOUND", "This scan no longer exists.");
+  if (!response.ok) {
+    console.error("Firestore delete failed", response.status);
+    throw new ApiError(502, "DATABASE_WRITE_FAILED", "Could not delete the scan record. Please try again.");
+  }
+}

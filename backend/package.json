@@ -1,6 +1,6 @@
 {
   "name": "eggplantcare-worker",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "scripts": {
     "dev": "wrangler dev",
@@ -16,5 +16,6 @@
   },
   "dependencies": {
     "jose": "^5.9.6"
-  }
+  },
+  "license": "MIT"
 }

@@ -145,6 +145,21 @@ export async function getDashboardStats(): Promise<{ stats: DashboardStats }> {
   };
 }
 
+/**
+ * Deletes one of the signed-in user's scans: the Worker removes the record (after
+ * checking ownership), then the browser removes the photo (owner-only Storage rule).
+ */
+export async function deleteMyScan(scanId: string): Promise<void> {
+  if (!auth?.currentUser) throw new Error("Please sign in.");
+  const { imagePath } = await request<{ deleted: boolean; imagePath: string | null }>(`/api/scans/${encodeURIComponent(scanId)}`, { method: "DELETE" }, 30_000);
+  if (imagePath && storage) {
+    await deleteObject(ref(storage, imagePath)).catch(error => {
+      // Already gone is fine; anything else leaves an orphan image we cannot see any more.
+      if ((error as { code?: string })?.code !== "storage/object-not-found") console.warn("Scan image could not be deleted", error);
+    });
+  }
+}
+
 /** Short-lived display URL for a private scan image (owner or admin per Storage rules). */
 export async function getScanImageUrl(imagePath: string): Promise<string> {
   if (!storage) throw new Error("Firebase Storage is not configured.");

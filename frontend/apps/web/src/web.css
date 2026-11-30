@@ -66,3 +66,28 @@ footer{color:#8b9990!important}
 .status-good{color:#2f8a57}.status-warn{color:#b7791f}.status-bad{color:#c0392b}
 select.field{appearance:auto;padding-right:10px}
 .tabular-nums{font-variant-numeric:tabular-nums}
+
+/* v7: language toggle, detailed flags, danger button, print report */
+.lang-btn{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:800;color:#174b32;border:1px solid #dce9df;border-radius:12px;padding:8px 10px;background:#fff}
+.lang-btn:hover{background:#eaf5ec}
+.flag-row{display:flex;gap:8px;align-items:flex-start;font-size:12px;line-height:1.5;background:#fff6e1;color:#7a5612;border:1px solid #f1e0b6;border-radius:12px;padding:8px 10px}
+.flag-row svg{flex-shrink:0;margin-top:2px}
+.flag-row.flag-danger{background:#fdeeea;color:#a2412f;border-color:#f4d3ca}
+.btn-danger{background:#fff;color:#b42318;border:1px solid #f4c7c0;border-radius:12px;padding:10px 14px;font-weight:700}
+.btn-danger:hover{background:#fdeeea}.btn-danger:disabled{opacity:.5}
+html[lang="bn"] body{font-family:'Hind Siliguri','Noto Sans Bengali','DM Sans',system-ui,sans-serif}
+html[lang="bn"] h1,html[lang="bn"] h2,html[lang="bn"] h3{font-family:'Hind Siliguri','Noto Sans Bengali','Manrope',system-ui,sans-serif;letter-spacing:0}
+.print-only{display:none}
+@media print{
+  @page{margin:14mm}
+  body{background:#fff!important}
+  .app-sidebar,.app-header,.no-print,.skip-link,footer{display:none!important}
+  main{margin:0!important}
+  .page-wrap{padding:0!important;max-width:none!important}
+  .print-only{display:block;border-bottom:1px solid #ccc;padding-bottom:8px;margin-bottom:12px}
+  .panel{box-shadow:none!important;border:1px solid #ddd!important}
+  body[data-print="dialog"] #main{display:none!important}
+  body[data-print="dialog"] .dialog-backdrop{position:static!important;background:none!important;backdrop-filter:none!important;padding:0!important;display:block!important}
+  body[data-print="dialog"] .dialog-card{box-shadow:none!important;padding:0!important;max-width:none!important}
+  .class-badge,.flag-row,.bg-forest,[role="meter"] div{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}

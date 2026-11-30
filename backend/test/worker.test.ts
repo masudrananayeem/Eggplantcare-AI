@@ -141,3 +141,47 @@ describe("GET /api/health", () => {
     expect(JSON.stringify(body)).not.toContain("PRIVATE KEY");
   });
 });
+
+describe("DELETE /api/scans/:id", () => {
+  const del = (id: string, token = "good-token") => new Request(`https://api.example/api/scans/${id}`, {
+    method: "DELETE", headers: { Authorization: `Bearer ${token}` }
+  });
+  const withDoc = (doc: Record<string, unknown> | null) => {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, init });
+      if (url.startsWith("https://oauth2.googleapis.com/token")) return Response.json({ access_token: "gtoken", expires_in: 3600 });
+      if (url.startsWith("https://firestore.googleapis.com/") && (!init?.method || init.method === "GET")) {
+        return doc ? Response.json({ fields: doc }) : new Response("{}", { status: 404 });
+      }
+      if (url.startsWith("https://firestore.googleapis.com/") && init?.method === "DELETE") return new Response("{}");
+      return new Response("unexpected", { status: 500 });
+    });
+  };
+
+  it("deletes the caller's own scan and returns the image path", async () => {
+    withDoc({ userId: { stringValue: "user-1" }, imagePath: { stringValue: "leaf-images/user-1/a.jpg" } });
+    const res = await worker.fetch(del("abc123"), env());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ deleted: true, imagePath: "leaf-images/user-1/a.jpg" });
+    expect(calls.some(c => c.init?.method === "DELETE" && c.url.includes("currentDocument.exists=true"))).toBe(true);
+  });
+
+  it("returns 404 for another user's scan and does not delete it", async () => {
+    withDoc({ userId: { stringValue: "user-2" }, imagePath: { stringValue: "leaf-images/user-2/a.jpg" } });
+    const res = await worker.fetch(del("abc123"), env());
+    expect(res.status).toBe(404);
+    expect(calls.some(c => c.init?.method === "DELETE")).toBe(false);
+  });
+
+  it("returns 404 for a missing scan", async () => {
+    withDoc(null);
+    expect((await worker.fetch(del("missing"), env())).status).toBe(404);
+  });
+
+  it("requires sign-in and a safe ID", async () => {
+    withDoc(null);
+    expect((await worker.fetch(del("abc", "bad"), env())).status).toBe(401);
+    expect((await worker.fetch(del("../users"), env())).status).toBe(404);
+  });
+});

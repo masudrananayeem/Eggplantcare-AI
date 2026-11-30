@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import { AlertTriangle, ArrowRight, FlaskConical, Info } from "lucide-react";
-import { classLabel, classTone, percent, type ReviewFlag } from "@eggplant/shared";
+import { classTone, REVIEW_RULES, type ReviewFlag } from "@eggplant/shared";
+import { useI18n, type MessageKey } from "../i18n";
 
 export function Field({ label, value, onChange, type = "text", placeholder = "", required = false, maxLength, autoComplete }: {
   label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string;
@@ -41,36 +42,52 @@ export function Empty({ icon, title, text }: { icon: ReactNode; title: string; t
   </div>;
 }
 
-export function QuickCard({ icon, title, text, to }: { icon: ReactNode; title: string; text: string; to: string }) {
+export function QuickCard({ icon, title, text, to, cta }: { icon: ReactNode; title: string; text: string; to: string; cta?: string }) {
   return <NavLink to={to} className="panel p-5 hover:-translate-y-1 hover:shadow-lg transition block">
     <div className="w-10 h-10 rounded-xl bg-mint text-forest grid place-items-center">{icon}</div>
     <h3 className="font-bold mt-4">{title}</h3>
     <p className="text-sm text-slate-500 mt-2 leading-6">{text}</p>
-    <span className="inline-flex items-center gap-1 text-sm font-bold text-leaf mt-4">Open <ArrowRight size={15}/></span>
+    <span className="inline-flex items-center gap-1 text-sm font-bold text-leaf mt-4">{cta ?? "Open"} <ArrowRight size={15}/></span>
   </NavLink>;
 }
 
 export function ClassBadge({ classId, size = "sm" }: { classId: string; size?: "sm" | "lg" }) {
+  const { th } = useI18n();
+  const label = (th.classes as Record<string, { label: string }>)[classId]?.label || classId;
   return <span className={`class-badge tone-${classTone(classId)} ${size === "lg" ? "class-badge-lg" : ""}`}>
-    <span className="class-dot"/>{classLabel(classId)}
+    <span className="class-dot"/>{label}
   </span>;
 }
 
 export function ProbabilityBar({ label, value, highlight = false }: { label: string; value: number | null; highlight?: boolean }) {
+  const { pct } = useI18n();
   const width = value === null ? 0 : Math.max(0, Math.min(100, value * 100));
   return <div>
-    <div className="flex justify-between text-xs mb-1"><span className={highlight ? "font-bold text-forest" : "text-slate-600"}>{label}</span><span className={highlight ? "font-bold text-forest" : "text-slate-500"}>{percent(value, 1)}</span></div>
+    <div className="flex justify-between text-xs mb-1"><span className={highlight ? "font-bold text-forest" : "text-slate-600"}>{label}</span><span className={highlight ? "font-bold text-forest" : "text-slate-500"}>{pct(value, 1)}</span></div>
     <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(width)}>
       <div className={`h-full rounded-full ${highlight ? "bg-forest" : "bg-[#9cc9a9]"}`} style={{ width: `${width}%` }}/>
     </div>
   </div>;
 }
 
-export function FlagChips({ flags }: { flags: ReviewFlag[] }) {
+/** Localized label + explanation for a review flag. */
+export function useFlagText() {
+  const { t, pct } = useI18n();
+  return (f: ReviewFlag) => ({
+    label: t(`flag.${f.id}` as MessageKey),
+    detail: t(`flag.${f.id}.detail` as MessageKey, { pct: pct(REVIEW_RULES.lowTopProbability) })
+  });
+}
+
+export function FlagChips({ flags, detailed = false }: { flags: ReviewFlag[]; detailed?: boolean }) {
+  const text = useFlagText();
   if (!flags.length) return null;
+  if (detailed) return <ul className="space-y-1.5">{flags.map(f => <li key={f.id} className={`flag-row ${f.id === "test_model" ? "flag-danger" : ""}`}>
+    {f.id === "test_model" ? <FlaskConical size={14}/> : <AlertTriangle size={14}/>}<span><strong>{text(f).label}</strong> — {text(f).detail}</span>
+  </li>)}</ul>;
   return <div className="flex flex-wrap gap-2">{flags.map(f =>
-    <span key={f.id} title={f.detail} className={`flag-chip ${f.id === "test_model" ? "flag-danger" : ""}`}>
-      {f.id === "test_model" ? <FlaskConical size={13}/> : <AlertTriangle size={13}/>}{f.label}
+    <span key={f.id} title={text(f).detail} className={`flag-chip ${f.id === "test_model" ? "flag-danger" : ""}`}>
+      {f.id === "test_model" ? <FlaskConical size={13}/> : <AlertTriangle size={13}/>}{text(f).label}
     </span>)}
   </div>;
 }

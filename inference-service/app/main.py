@@ -20,6 +20,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from .bundle import Bundle, load_bundle
 from .preprocess import PreprocessError, decode_image, to_tensor
@@ -107,12 +108,16 @@ async def predict(request: Request):
 
     bundle = _bundle()
     started = time.perf_counter()
-    try:
+
+    def run():
         image = decode_image(data, bundle.preprocess.exif_transpose)
-        tensor = to_tensor(image, bundle.preprocess)
+        return bundle.predict(to_tensor(image, bundle.preprocess))
+
+    try:
+        # CPU-bound work runs in a worker thread so /health stays responsive.
+        fused, member_probs = await run_in_threadpool(run)
     except PreprocessError as exc:
         raise HTTPException(422, str(exc))
-    fused, member_probs = bundle.predict(tensor)
     elapsed_ms = (time.perf_counter() - started) * 1000
 
     return {

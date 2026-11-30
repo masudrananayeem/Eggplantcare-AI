@@ -37,4 +37,4 @@ See `inference-service/README.md` (parity gate first). Free option: Hugging Face
 - Replace any dummy bundle; the app shows red warnings while a dummy is connected.
 - Finalize `DEPLOYMENT_INPUT_SPEC` and class texts in `thesis.ts` after the pathologist answers (set `status: "locked"`).
 - End-to-end test with a real account and a source validation image.
-- Not included: monitoring, image retention/deletion workflow, automated rules tests (Firebase emulator).
+- Not included: monitoring, an automatic image retention policy (users can delete their own scans), automated rules tests (Firebase emulator).
